@@ -20,6 +20,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # PageProps / LayoutProps / RouteContext come from Next's generated
+      # types, which are gitignored. Typecheck has to produce them first.
+      - run: npx next typegen
       - run: npm run typecheck
       - run: npm run lint -- --max-warnings=0
       - run: npm test
