@@ -1,3 +1,5 @@
+import Image from "next/image";
+
 export const SOURCE_MARKS = [
   { name: "Gmail", src: "/logos/gmail.svg" },
   { name: "Google Drive", src: "/logos/googledrive.svg" },
@@ -22,7 +24,7 @@ export const MODEL_MARKS = [
 
 export function BrandMark({ src, name, size = 20 }: { src: string; name: string; size?: number }) {
   return (
-    <img
+    <Image
       src={src}
       alt=""
       width={size}
@@ -30,6 +32,7 @@ export function BrandMark({ src, name, size = 20 }: { src: string; name: string;
       className="story-brand-mark"
       style={{ width: size, height: size }}
       title={name}
+      unoptimized
     />
   );
 }

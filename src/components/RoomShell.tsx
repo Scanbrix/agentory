@@ -452,10 +452,6 @@ export default function RoomShell({ slug }: { slug: string }) {
                 setActiveThreadId(null);
               }}
               setTyping={setTyping}
-              onByokChange={(c) => {
-                setByok(c);
-                saveByok(c);
-              }}
               onOpenDecision={setDecisionRef}
               onOpenTrace={(id) => setInspector({ open: true, traceId: id })}
               onOpenExtract={() => setExtractOpen(true)}

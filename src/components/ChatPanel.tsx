@@ -41,7 +41,6 @@ export default function ChatPanel({
   onEditGroup,
   onClose,
   setTyping,
-  onByokChange,
   onOpenDecision,
   onOpenTrace,
   onOpenExtract,
@@ -58,7 +57,6 @@ export default function ChatPanel({
   onEditGroup: () => void;
   onClose: () => void;
   setTyping: (b: boolean) => void;
-  onByokChange: (c: ByokConfig) => void;
   onOpenDecision: (ref: string) => void;
   onOpenTrace: (traceId: string) => void;
   onOpenExtract: () => void;

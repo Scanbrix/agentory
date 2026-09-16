@@ -205,7 +205,6 @@ export default function HQ(props: HQProps) {
     botsBusy,
     botsWaiting,
     traces,
-    messages: _messages,
     threads,
     focusedGroupId,
     rightInset,
