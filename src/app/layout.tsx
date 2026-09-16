@@ -1,49 +1,35 @@
 import type { Metadata } from "next";
-import { Archivo, Geist, Geist_Mono, IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
+import { Bricolage_Grotesque, Figtree, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-// Signage: wide Archivo, like lettering painted on an office wall.
-const display = Archivo({
-  variable: "--font-archivo",
+// Display: the lettering on a collectible's box and the tags over each desk.
+const display = Bricolage_Grotesque({
+  variable: "--font-bricolage",
   subsets: ["latin"],
-  axes: ["wdth"],
+  axes: ["opsz", "wdth"],
 });
 
-// Reading: a grotesk with some warmth for panels and threads.
-const sans = Schibsted_Grotesk({
-  variable: "--font-schibsted",
-  subsets: ["latin"],
-});
-
-// Records: decision IDs, counts and timestamps read like a ledger.
-const mono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-});
-
-const geist = Geist({
-  variable: "--font-geist",
+// Interface: friendly, even and quick to read in a busy room.
+const sans = Figtree({
+  variable: "--font-figtree",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
+// Receipts only: ids, tokens and timings behind "Details".
+const mono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "Agentory — multiplayer ChatGPT for a company",
+  title: "Agentory — your team and its AI agents, in one office",
   description:
-    "Connect Gmail, Drive, Granola, Notion, Slack. Agentory pulls the decisions. Bring your own model. One shared memory so no one in the company works in isolation.",
+    "A virtual office where your team and its AI agents work side by side. See what every agent is doing, walk up and talk to one, build your own and share it with the team.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="en"
-      className={`${display.variable} ${sans.variable} ${mono.variable} ${geist.variable} ${geistMono.variable} h-full antialiased`}
-    >
+    <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );

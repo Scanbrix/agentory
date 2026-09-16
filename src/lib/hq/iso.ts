@@ -45,8 +45,8 @@ export function shade(hex: string, amount: number): string {
     return `rgb(${Math.round(r + (255 - r) * amount)},${Math.round(g + (255 - g) * amount)},${Math.round(b + (255 - b) * amount)})`;
   }
   const k = 1 + amount;
-  // Darken towards a warm shadow so faces never go grey or blue.
-  return `rgb(${Math.round(r * k + 30 * -amount)},${Math.round(g * k + 20 * -amount)},${Math.round(b * k + 8 * -amount)})`;
+  // Studio light: shadows cool slightly rather than going muddy.
+  return `rgb(${Math.round(r * k + 4 * -amount)},${Math.round(g * k + 6 * -amount)},${Math.round(b * k + 18 * -amount)})`;
 }
 
 export function alpha(hex: string, a: number) {
@@ -144,7 +144,7 @@ export function drawShadow(c: CanvasRenderingContext2D, x: number, y: number, rx
   c.scale(1, 0.5);
   c.beginPath();
   c.arc(0, 0, rx * (TW / 2) * 1.05, 0, Math.PI * 2);
-  c.fillStyle = `rgba(92,62,24,${a})`;
+  c.fillStyle = `rgba(28,28,48,${a})`;
   c.fill();
   c.restore();
 }
@@ -155,6 +155,13 @@ export function drawShadow(c: CanvasRenderingContext2D, x: number, y: number, rx
  */
 export function wallYTransform(c: CanvasRenderingContext2D, base: DOMMatrix, x: number, z: number) {
   const o = project(x, 0, z);
+  const m = new DOMMatrix([TW / 2 / 100, TH / 2 / 100, 0, ZU / 100, o.x, o.y]);
+  c.setTransform(base.multiply(m));
+}
+
+/** As wallYTransform, on any plane parallel to the back-right wall (y = const). */
+export function planeYTransform(c: CanvasRenderingContext2D, base: DOMMatrix, x: number, y: number, z: number) {
+  const o = project(x, y, z);
   const m = new DOMMatrix([TW / 2 / 100, TH / 2 / 100, 0, ZU / 100, o.x, o.y]);
   c.setTransform(base.multiply(m));
 }

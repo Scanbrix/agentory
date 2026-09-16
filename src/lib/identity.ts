@@ -1,6 +1,7 @@
 "use client";
 
 import type { Accent } from "./types";
+import { hashOf, lookFromSeed, parseLook, randomLook, type Look } from "./look";
 
 const KEY = "agentory.identity.v1";
 
@@ -8,6 +9,7 @@ export interface Identity {
   id: string;
   name: string;
   accent: Accent;
+  look: Look;
 }
 
 const ACCENTS: Accent[] = ["violet", "amber", "teal", "rose", "green"];
@@ -21,18 +23,47 @@ function randomName() {
   return `${a} ${n}`.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export function loadIdentity(): Identity {
-  if (typeof window === "undefined") return { id: "ssr", name: "…", accent: "violet" };
+function asIdentity(raw: unknown): Identity | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.id !== "string" || typeof o.name !== "string") return null;
+  const accent = ACCENTS.includes(o.accent as Accent) ? (o.accent as Accent) : "violet";
+  return {
+    id: o.id,
+    name: o.name,
+    accent,
+    look: parseLook(o.look) ?? lookFromSeed(hashOf(o.id)),
+  };
+}
+
+export function identityExists(): boolean {
+  if (typeof window === "undefined") return true;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as Identity;
+    return localStorage.getItem(KEY) != null;
+  } catch {
+    return true;
+  }
+}
+
+export function loadIdentity(): Identity {
+  if (typeof window === "undefined") {
+    return { id: "ssr", name: "…", accent: "violet", look: lookFromSeed(1) };
+  }
+  try {
+    const stored = asIdentity(JSON.parse(localStorage.getItem(KEY) ?? "null"));
+    if (stored) {
+      saveIdentity(stored);
+      return stored;
+    }
   } catch {
     /* corrupted or unavailable storage — fall through to a fresh identity */
   }
+  const id = crypto.randomUUID();
   const fresh: Identity = {
-    id: crypto.randomUUID(),
+    id,
     name: randomName(),
-    accent: ACCENTS[Math.floor(Math.random() * ACCENTS.length)],
+    accent: ACCENTS[Math.floor(Math.random() * ACCENTS.length)]!,
+    look: randomLook(),
   };
   saveIdentity(fresh);
   return fresh;

@@ -5,6 +5,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { getSupabase } from "./supabase";
 import type { Peer } from "./types";
 import type { Identity } from "./identity";
+import { parseLook } from "./look";
 
 export interface PresenceState {
   activeThreadId: string | null;
@@ -68,6 +69,7 @@ export function usePresence(
           id: e.id as string,
           name: (e.name as string) ?? "Someone",
           accent: (e.accent as Peer["accent"]) ?? "violet",
+          look: parseLook(e.look) ?? undefined,
           x: pos?.x ?? (e.x as number) ?? 5,
           y: pos?.y ?? (e.y as number) ?? 12,
           activeThreadId: (e.activeThreadId as string | null) ?? null,
@@ -105,6 +107,7 @@ export function usePresence(
             id: me.id,
             name: me.name,
             accent: me.accent,
+            look: me.look,
             x: selfPos.current.x,
             y: selfPos.current.y,
             ...stateRef.current,
@@ -133,6 +136,7 @@ export function usePresence(
       id: me.id,
       name: me.name,
       accent: me.accent,
+      look: me.look,
       x: selfPos.current.x,
       y: selfPos.current.y,
       ...stateRef.current,
@@ -144,6 +148,7 @@ export function usePresence(
     me.id,
     me.name,
     me.accent,
+    me.look,
     state.activeThreadId,
     state.activeThreadTitle,
     state.activeGroupName,

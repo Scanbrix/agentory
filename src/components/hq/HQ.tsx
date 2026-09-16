@@ -5,20 +5,22 @@ import type { AgentGroup, Message, Peer, Thread } from "@/lib/types";
 import type { Bot } from "@/lib/bots/types";
 import type { Trace, TraceRetrieval } from "@/lib/traces";
 import type { Identity } from "@/lib/identity";
+import { PersonFace } from "../Faces";
+import { agentKey, type AgentNow } from "@/lib/activity";
 import { tone } from "@/lib/palette";
 import { project, unproject, type Box } from "@/lib/hq/iso";
 import {
   KIOSK,
-  LAMP_Z,
   LIBRARY,
   LOUNGE,
   PLANTER,
   PLANTS,
+  PLATE,
   PLATFORM,
+  PLINTH,
   RECEPTION,
   ROOM_D,
   ROOM_W,
-  SIGN,
   STEPS,
   TABLE_H,
   WALL,
@@ -36,6 +38,7 @@ import {
 import {
   INK,
   drawAgent,
+  drawBot,
   drawFloor,
   drawKiosk,
   drawLamp,
@@ -45,6 +48,7 @@ import {
   drawPlanter,
   drawPlant,
   drawPlatform,
+  drawPlinthShadow,
   drawPodChair,
   drawReception,
   drawReviewDesk,
@@ -55,7 +59,6 @@ import {
   drawSlip,
   drawWallFeatures,
   drawWalls,
-  drawBot,
   setCanvasFonts,
 } from "@/lib/hq/draw";
 
@@ -72,9 +75,8 @@ export interface HQProps {
   groups: AgentGroup[];
   /** Bots stand on the floor: creating one puts a character in the room. */
   bots: Bot[];
-  /** Bot ids with a run in flight, and ones stopped waiting on a person. */
-  botsBusy: Set<string>;
-  botsWaiting: Set<string>;
+  /** What every agent and bot is doing, keyed by `AgentNow.id`. */
+  activity: Map<string, AgentNow>;
   roomName: string;
   tagline: string;
   inForce: number;
@@ -89,7 +91,7 @@ export interface HQProps {
   threads: Thread[];
   focusedGroupId: string | null;
   selfThreadTitle: string | null;
-  /** Pixels on the right covered by a panel; the room slides left to stay in view. */
+  /** Pixels covered by chrome on each side; the diorama re-centres in what is left. */
   rightInset: number;
   leftInset: number;
   onMove: (x: number, y: number) => void;
@@ -98,6 +100,7 @@ export interface HQProps {
   onOpenPeer: (p: Peer) => void;
   onOpenZone: (z: ZoneId) => void;
   onNear: (t: NearTarget) => void;
+  onEditSelf?: () => void;
 }
 
 interface View {
@@ -109,12 +112,12 @@ interface View {
 }
 
 interface Slip {
-  ref: string;
   from: { x: number; y: number };
   to: { x: number; y: number };
   start: number;
   dur: number;
   spin: number;
+  high: number;
 }
 
 interface Tag {
@@ -129,35 +132,37 @@ interface Tag {
 
 const SPEED = 0.058;
 const WORLD = (() => {
-  const minX = project(0, ROOM_D).x - 30;
-  const maxX = project(ROOM_W, 0).x + 30;
-  const minY = project(0, 0, WALL_H).y - 54;
-  const maxY = project(ROOM_W, ROOM_D, 0).y + 24;
+  const { m, depth } = PLINTH;
+  const minX = project(-m, ROOM_D + m).x - 24;
+  const maxX = project(ROOM_W + m, -m).x + 24;
+  const minY = project(-0.3, -0.3, WALL_H).y - 70;
+  const maxY = project(ROOM_W + m, ROOM_D + m, -depth).y + 30;
   return { minX, maxX, minY, maxY, w: maxX - minX, h: maxY - minY };
 })();
-const TOP_PAD = 66;
-const BOTTOM_PAD = 36;
-/** Slips leave the library platform, just in front of the shelves. */
+const TOP_PAD = 70;
+const BOTTOM_PAD = 118;
+/** Knowledge slips leave the shelves, just in front of the platform. */
 const SLIP_ORIGIN = { x: PLATFORM.x + 2.4, y: PLATFORM.y + 2.2 };
+const DOOR = { x: RECEPTION.x - 0.6, y: RECEPTION.y + 0.5 };
 
 const TIP: Record<string, string> = {
-  library: "Decision library — confirmed records every agent retrieves from. Click to open.",
-  review: "Review desk — candidates wait here. Agents cannot see them until a person confirms.",
-  inspector: "Status kiosk — health checks and traces. Evidence that the memory layer works.",
-  pinned: "Pinboard — freeform notes injected into every agent's prompt.",
-  board: "In-force board — how many confirmed decisions currently govern.",
-  reception: "Reception — add a new agent group to the room.",
-  lounge: "How it works — the connect, extract, BYOK, shared-memory story.",
-  sign: "Entrance sign — click to rename the company. Everyone in the room sees the new name.",
+  library: "Team knowledge: the decisions agents are allowed to use. Click to open.",
+  review: "Waiting for a person to check before any agent can use it.",
+  inspector: "System check: is everything connected and working?",
+  pinned: "Team notes every agent reads before it answers.",
+  board: "How many team decisions are in force right now.",
+  reception: "Add a new team of agents to the office.",
+  lounge: "How Agentory works.",
+  sign: "Rename the company. Everyone in the office sees the new name.",
 };
 
 function fit(w: number, h: number, left: number, right: number): View {
-  const availW = Math.max(320, w - left - right - 24);
+  const availW = Math.max(320, w - left - right - 32);
   const availH = Math.max(240, h - TOP_PAD - BOTTOM_PAD);
-  const scale = Math.min(availW / WORLD.w, availH / WORLD.h, 1.6);
+  const scale = Math.min(availW / WORLD.w, availH / WORLD.h, 1.55);
   return {
     scale,
-    ox: left + (availW - WORLD.w * scale) / 2 + 12 - WORLD.minX * scale,
+    ox: left + 16 + (availW - WORLD.w * scale) / 2 - WORLD.minX * scale,
     oy: TOP_PAD + (availH - WORLD.h * scale) / 2 - WORLD.minY * scale,
     w,
     h,
@@ -184,15 +189,31 @@ function boxBounds(b: Box) {
   };
 }
 
+const PLATE_BOUNDS = (() => {
+  const y = ROOM_D + PLINTH.m;
+  const pts = [
+    project(PLATE.x, y, PLATE.z1),
+    project(PLATE.x + PLATE.w, y, PLATE.z1),
+    project(PLATE.x, y, PLATE.z2),
+    project(PLATE.x + PLATE.w, y, PLATE.z2),
+  ];
+  return {
+    x1: Math.min(...pts.map((p) => p.x)),
+    x2: Math.max(...pts.map((p) => p.x)),
+    y1: Math.min(...pts.map((p) => p.y)),
+    y2: Math.max(...pts.map((p) => p.y)),
+  };
+})();
+
 function tipFor(id: string | null, groups: AgentGroup[]): string | null {
   if (!id) return null;
   if (id.startsWith("group:")) {
     const g = groups.find((x) => x.id === id.slice(6));
-    return g ? `${g.name} — agent group. Click to open its thread.` : "Agent group";
+    return g ? `${g.name}: ${g.blurb || "a team of agents"}. Click to talk to them.` : "A team of agents";
   }
   if (id.startsWith("zone:")) return TIP[id.slice(5)] ?? null;
-  if (id.startsWith("peer:")) return "Teammate — click to see the thread they are in.";
-  if (id.startsWith("bot:")) return "Bot — click to give it a task or read its last run.";
+  if (id.startsWith("peer:")) return "A teammate. Click to see what they are working on.";
+  if (id.startsWith("bot:")) return "An agent that takes tasks. Click to give it one.";
   return null;
 }
 
@@ -202,9 +223,9 @@ export default function HQ(props: HQProps) {
     peers,
     groups,
     bots,
-    botsBusy,
-    botsWaiting,
+    activity,
     traces,
+    messages,
     threads,
     focusedGroupId,
     rightInset,
@@ -213,6 +234,7 @@ export default function HQ(props: HQProps) {
     onOpenBot,
     onOpenPeer,
     onOpenZone,
+    onEditSelf,
   } = props;
 
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -228,7 +250,9 @@ export default function HQ(props: HQProps) {
   const nearRef = useRef<string | null>(null);
   const slips = useRef<Slip[]>([]);
   const tags = useRef<Tag[]>([]);
+  const pings = useRef<{ x: number; y: number; r: number; start: number }[]>([]);
   const seenTraces = useRef<Set<string> | null>(null);
+  const seenMessages = useRef<Set<string> | null>(null);
   const seenBots = useRef<Set<string> | null>(null);
   /** When each bot appeared, so it can rise into the room rather than blink in. */
   const arrivals = useRef(new Map<string, number>());
@@ -237,7 +261,7 @@ export default function HQ(props: HQProps) {
   const anchorEls = useRef(new Map<string, HTMLDivElement>());
   const anchors = useRef(new Map<string, { x: number; y: number; z: number; ax: number; ay: number }>());
   const peerEls = useRef(new Map<string, HTMLDivElement>());
-  const monoFace = useRef("ui-monospace, monospace");
+  const bodyFace = useRef("ui-sans-serif, system-ui, sans-serif");
 
   // Latest props for the render loop, which must not re-subscribe every render.
   const live = useRef(props);
@@ -253,6 +277,13 @@ export default function HQ(props: HQProps) {
   const placed = useMemo(() => assignSlots(groups), [groups]);
   const placedBots = useMemo(() => assignBotSpots(bots), [bots]);
 
+  /* ── A team you open gets a ping on its mat ─────────────────────────── */
+  useEffect(() => {
+    if (!focusedGroupId) return;
+    const slot = placed.find((p) => p.group.id === focusedGroupId)?.slot;
+    if (slot) pings.current.push({ x: slot.table.x, y: slot.table.y, r: slot.rug.r, start: performance.now() });
+  }, [focusedGroupId, placed]);
+
   /* ── A new bot walks in ─────────────────────────────────────────────── */
   useEffect(() => {
     // First pass is the room loading, not six bots arriving at once.
@@ -265,21 +296,14 @@ export default function HQ(props: HQProps) {
       if (seenBots.current.has(bot.id)) continue;
       seenBots.current.add(bot.id);
       arrivals.current.set(bot.id, now);
-      tags.current.push({ text: `${bot.name} joined`, x: spot.x, y: spot.y, z: 1.6, start: now, dur: 2800, tone: "accent" });
+      tags.current.push({ text: `${bot.name} joined`, x: spot.x, y: spot.y, z: 1.9, start: now, dur: 2800, tone: "accent" });
     }
     // A deleted bot should be able to arrive again if it is recreated.
     const alive = new Set(bots.map((b) => b.id));
     for (const id of seenBots.current) if (!alive.has(id)) seenBots.current.delete(id);
   }, [bots, placedBots]);
 
-  /* ── Who is answering, and what they last said ─────────────────────── */
-  const answering = useMemo(() => {
-    const set = new Set<string>();
-    for (const t of traces) if (t.status === "running" && t.kind === "turn" && t.group_id) set.add(`${t.group_id}:${t.agent_name}`);
-    return set;
-  }, [traces]);
-
-  /* ── Spawn slips when a new trace appears ──────────────────────────── */
+  /* ── Knowledge slips fly from the shelves when an agent uses them ──── */
   useEffect(() => {
     if (seenTraces.current === null) {
       seenTraces.current = new Set(traces.map((t) => t.id));
@@ -292,61 +316,80 @@ export default function HQ(props: HQProps) {
       if (t.kind === "probe") continue;
       const r = t.retrieval as TraceRetrieval;
       const slot = placed.find((p) => p.group.id === t.group_id);
-      const origin = SLIP_ORIGIN;
       if (!r?.included || !slot) continue;
       const seats = seatsFor(slot.slot, slot.group.agents?.length ?? 1);
       const target = seats.find((s, i) => slot.group.agents?.[i]?.name === t.agent_name) ?? seats[0]!;
       const to = { x: target.laptop.x, y: target.laptop.y };
-
-      if (r.included.length === 0) {
-        tags.current.push({ text: "no record matched", x: origin.x, y: origin.y, z: 1.5, start: now, dur: 2600, tone: "faint" });
-      }
-      r.included.slice(0, 4).forEach((inc, i) => {
+      r.included.slice(0, 4).forEach((_, i) => {
         slips.current.push({
-          ref: inc.ref,
-          from: origin,
+          from: SLIP_ORIGIN,
           to,
           start: now + i * 170,
           dur: reducedMotion.current ? 1 : 1250,
           spin: (i % 2 ? 1 : -1) * (0.6 + i * 0.3),
+          high: 2.8,
         });
       });
       if (r.included.length) {
         tags.current.push({
-          text: `+${r.included.length} decision${r.included.length === 1 ? "" : "s"}`,
+          text: `Used ${r.included.length} team decision${r.included.length === 1 ? "" : "s"}`,
           x: to.x,
           y: to.y,
-          z: 1.9,
+          z: 2.4,
           start: now + (reducedMotion.current ? 0 : 1250 + (r.included.length - 1) * 170),
-          dur: 2200,
+          dur: 2400,
           tone: "moss",
         });
       }
-      r.filtered
-        .filter((f) => f.reason === "superseded")
-        .slice(0, 2)
-        .forEach((f, i) => {
-          tags.current.push({
-            text: `${f.ref} held back · replaced`,
-            x: origin.x - 0.4,
-            y: origin.y + 0.2,
-            z: 1.7 + i * 0.42,
-            start: now + 200 + i * 200,
-            dur: 2800,
-            tone: "faint",
-          });
-        });
     }
   }, [traces, placed]);
+
+  /* ── A question travels from the person who asked it to the agent ──── */
+  useEffect(() => {
+    if (seenMessages.current === null) {
+      seenMessages.current = new Set(messages.map((m) => m.id));
+      return;
+    }
+    const now = performance.now();
+    for (const m of messages) {
+      if (seenMessages.current.has(m.id)) continue;
+      seenMessages.current.add(m.id);
+      if (m.role !== "user") continue;
+      const th = threads.find((x) => x.id === m.thread_id);
+      const slot = placed.find((p) => p.group.id === th?.group_id);
+      if (!slot) continue;
+      const seat = seatsFor(slot.slot, slot.group.agents?.length ?? 1)[0]!;
+      const p = live.current;
+      const author =
+        m.author_name === p.me.name
+          ? self.current
+          : (() => {
+              const peer = (p.peersRef.current ?? []).find((x) => x.name === m.author_name);
+              return peer ? lerped.current.get(peer.id) ?? peer : null;
+            })();
+      slips.current.push({
+        from: author ? { x: author.x, y: author.y } : DOOR,
+        to: { x: seat.laptop.x, y: seat.laptop.y },
+        start: now,
+        dur: reducedMotion.current ? 1 : 1100,
+        spin: 1.4,
+        high: 2.2,
+      });
+    }
+  }, [messages, threads, placed]);
 
   /* ── Fonts for canvas text, reduced motion ─────────────────────────── */
   useEffect(() => {
     const css = getComputedStyle(document.documentElement);
-    const mono = css.getPropertyValue("--font-plex-mono").trim();
-    setCanvasFonts({ display: css.getPropertyValue("--font-archivo").trim(), mono });
-    if (mono) monoFace.current = `${mono}, ui-monospace, monospace`;
+    const body = css.getPropertyValue("--font-figtree").trim();
+    setCanvasFonts({
+      display: css.getPropertyValue("--font-bricolage").trim(),
+      body,
+      mono: css.getPropertyValue("--font-geist-mono").trim(),
+    });
+    if (body) bodyFace.current = `${body}, ui-sans-serif, system-ui, sans-serif`;
     reducedMotion.current = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    // Arrive on the front walkway, between the sign and reception, so the loft reads as a whole.
+    // Arrive on the front walkway, between the entrance plants and reception.
     self.current.x = 6.6 + Math.random() * 1.4;
     self.current.y = 11.15 + Math.random() * 0.4;
   }, []);
@@ -381,7 +424,7 @@ export default function HQ(props: HQProps) {
       return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
     };
     const down = (e: KeyboardEvent) => {
-      if (typing(e) || document.querySelector('[role="dialog"]')) return;
+      if (typing(e) || document.querySelector('[role="dialog"]') || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
         keys.current.add(k);
@@ -435,13 +478,13 @@ export default function HQ(props: HQProps) {
       if (pr.id === p.me.id) continue;
       const l = lerped.current.get(pr.id);
       if (!l) continue;
-      if (within(boxBounds({ x: l.x - 0.3, y: l.y - 0.2, w: 0.6, d: 0.4, h: 1.5 }))) return `peer:${pr.id}`;
+      if (within(boxBounds({ x: l.x - 0.3, y: l.y - 0.2, w: 0.6, d: 0.4, h: 1.7 }))) return `peer:${pr.id}`;
     }
 
-    if (within(boxBounds({ x: SIGN.x - 0.1, y: SIGN.y - 0.25, z: SIGN.lift, w: SIGN.w + 0.2, d: 0.55, h: SIGN.h }))) return "zone:sign";
+    if (within(PLATE_BOUNDS)) return "zone:sign";
     if (within(boxBounds({ x: KIOSK.x - 0.06, y: KIOSK.y, w: 0.92, d: 0.62, h: 1.9 }))) return "zone:inspector";
     for (const { bot, spot } of assignBotSpots(live.current.bots)) {
-      if (within(boxBounds({ x: spot.x - 0.3, y: spot.y - 0.2, w: 0.6, d: 0.4, h: 1.35 }))) return `bot:${bot.id}`;
+      if (within(boxBounds({ x: spot.x - 0.32, y: spot.y - 0.22, w: 0.64, d: 0.44, h: 1.75 }))) return `bot:${bot.id}`;
     }
     if (within(boxBounds({ ...RECEPTION, h: 1.2 }))) return "zone:reception";
     const rd = LIBRARY.reviewDesk;
@@ -458,7 +501,7 @@ export default function HQ(props: HQProps) {
       for (const s of seatsFor(slot, group.agents?.length ?? 1)) {
         if (
           within(boxBounds({ x: s.laptop.x - 0.22, y: s.laptop.y - 0.22, z: TABLE_H, w: 0.44, d: 0.44, h: 0.4 })) ||
-          within(boxBounds({ x: s.agent.x - 0.3, y: s.agent.y - 0.3, w: 0.6, d: 0.5, h: 1.5 }))
+          within(boxBounds({ x: s.agent.x - 0.3, y: s.agent.y - 0.3, w: 0.6, d: 0.5, h: 1.9 }))
         ) {
           return `group:${group.id}`;
         }
@@ -613,7 +656,7 @@ export default function HQ(props: HQProps) {
       // Ease the camera when a panel opens or closes.
       const v = viewRef.current;
       const tv = targetViewRef.current;
-      const e = reducedMotion.current ? 1 : 0.14;
+      const e = reducedMotion.current ? 1 : 0.12;
       viewRef.current = {
         scale: v.scale + (tv.scale - v.scale) * e,
         ox: v.ox + (tv.ox - v.ox) * e,
@@ -628,26 +671,51 @@ export default function HQ(props: HQProps) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const v = viewRef.current;
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c.fillStyle = "#e4e0d4";
-      c.fillRect(0, 0, cvs.width, cvs.height);
-      const glow = c.createRadialGradient(v.ox, v.oy + 260 * v.scale, 40, v.ox, v.oy + 260 * v.scale, 900 * v.scale);
-      glow.addColorStop(0, "rgba(232,236,228,0.95)");
-      glow.addColorStop(1, "rgba(228,224,212,0)");
-      c.fillStyle = glow;
-      c.fillRect(0, 0, cvs.width, cvs.height);
+
+      // The studio sweep: brighter behind the diorama, falling off to the edges.
+      c.fillStyle = "#e6e5e1";
+      c.fillRect(0, 0, v.w, v.h);
+      const cx = v.ox + ((WORLD.minX + WORLD.maxX) / 2) * v.scale;
+      const cy = v.oy + ((WORLD.minY + WORLD.maxY) / 2) * v.scale;
+      const sweep = c.createRadialGradient(cx, cy - 40 * v.scale, 30, cx, cy, Math.max(v.w, v.h) * 0.75);
+      sweep.addColorStop(0, "#f8f7f4");
+      sweep.addColorStop(0.55, "#eeede9");
+      sweep.addColorStop(1, "#dedcd6");
+      c.fillStyle = sweep;
+      c.fillRect(0, 0, v.w, v.h);
 
       const base = new DOMMatrix([dpr * v.scale, 0, 0, dpr * v.scale, dpr * v.ox, dpr * v.oy]);
       c.setTransform(base);
 
       const hover = hoverRef.current;
+      drawPlinthShadow(c);
       drawFloor(c);
+      drawSign(c, base, p.roomName, p.tagline, hover === "zone:sign");
 
       for (const { group, slot } of placed) {
         const active = p.focusedGroupId === group.id || hover === `group:${group.id}` || nearRef.current === `group:${group.id}`;
         drawRugCircle(c, slot.rug, tone(group.accent).glow, active ? 1 : 0);
       }
 
-      drawWalls(c);
+      // Pings on a mat you just opened.
+      const nowMs = performance.now();
+      pings.current = pings.current.filter((pg) => nowMs - pg.start < 900);
+      for (const pg of pings.current) {
+        const k = (nowMs - pg.start) / 900;
+        const e = 1 - Math.pow(1 - k, 3);
+        const pp = project(pg.x, pg.y, 0.01);
+        c.save();
+        c.translate(pp.x, pp.y);
+        c.scale(1, 0.5);
+        c.beginPath();
+        c.arc(0, 0, pg.r * 45 * (0.7 + e * 0.5), 0, Math.PI * 2);
+        c.strokeStyle = `rgba(94,99,240,${0.5 * (1 - k)})`;
+        c.lineWidth = 3;
+        c.stroke();
+        c.restore();
+      }
+
+      drawWalls(c, base);
       drawWallFeatures(
         c,
         base,
@@ -676,7 +744,7 @@ export default function HQ(props: HQProps) {
 
       const leds = [
         p.health.presence ? INK.moss : INK.amber,
-        p.health.db === "SUBSCRIBED" ? INK.moss : p.health.db === "CHANNEL_ERROR" ? "#b2523c" : INK.amber,
+        p.health.db === "SUBSCRIBED" ? INK.moss : p.health.db === "CHANNEL_ERROR" ? "#de483a" : INK.amber,
         INK.moss,
         p.traces.some((x) => x.status === "running") ? INK.amber : INK.moss,
       ];
@@ -689,25 +757,21 @@ export default function HQ(props: HQProps) {
         draw: () => drawReception(c, hover === "zone:reception"),
       });
       items.push({ key: LOUNGE.rug.x + LOUNGE.rug.y, draw: () => drawLounge(c) });
-      items.push({
-        key: SIGN.x + SIGN.w / 2 + SIGN.y,
-        draw: () => drawSign(c, base, p.roomName, p.tagline, hover === "zone:sign"),
-      });
       items.push({ key: PLANTER.x + PLANTER.y + PLANTER.d / 2, draw: () => drawPlanter(c, t) });
 
       for (const { group, slot } of placed) {
         const seats = seatsFor(slot, group.agents?.length ?? 1);
         const jacket = tone(group.accent).base;
-        const busyAny = (group.agents ?? []).some((a) => answering.has(`${group.id}:${a.name}`));
+        const busyAny = (group.agents ?? []).some((a) => p.activity.get(agentKey(group.id, a.name))?.state === "busy");
         const focused = p.focusedGroupId === group.id || hover === `group:${group.id}` || nearRef.current === `group:${group.id}`;
-        items.push({ key: slot.table.x + slot.table.y - 0.4, draw: () => drawRoundTable(c, slot.table, TABLE_H) });
+        items.push({ key: slot.table.x + slot.table.y - 0.4, draw: () => drawRoundTable(c, slot.table, TABLE_H, jacket) });
         items.push({
-          key: slot.table.x + slot.table.y + 0.35,
-          draw: () => drawLamp(c, slot.table, LAMP_Z, busyAny, t, focused),
+          key: slot.table.x + slot.table.y - 0.39,
+          draw: () => drawLamp(c, slot.table, 0, busyAny, t, focused),
         });
         seats.forEach((seat, i) => {
           const agent = group.agents?.[i];
-          const busy = !!agent && answering.has(`${group.id}:${agent.name}`);
+          const busy = !!agent && p.activity.get(agentKey(group.id, agent.name))?.state === "busy";
           items.push({
             key: seat.chair.x + seat.chair.y,
             draw: () => drawPodChair(c, seat.chair.x, seat.chair.y, seat.chair.x - slot.table.x, seat.chair.y - slot.table.y),
@@ -727,18 +791,19 @@ export default function HQ(props: HQProps) {
 
       for (const { bot, spot } of assignBotSpots(p.bots)) {
         const arrivedAt = arrivals.current.get(bot.id);
-        // A newly created bot rises into place over half a second.
-        const age = arrivedAt === undefined ? 1 : Math.min(1, (t - arrivedAt) / 520);
+        // A newly created bot drops onto its base over half a second.
+        const age = arrivedAt === undefined ? 1 : Math.min(1, (t - arrivedAt) / 620);
         const ease = age < 1 ? 1 - Math.pow(1 - age, 3) : 1;
         if (age >= 1) arrivals.current.delete(bot.id);
-        const busy = p.botsBusy.has(bot.id) || p.botsWaiting.has(bot.id);
-        const jacket = bot.enabled ? tone(bot.accent).base : "#9a9186";
+        const now = p.activity.get(`b:${bot.id}`);
+        const jacket = bot.enabled ? tone(bot.accent).base : "#b9b6ae";
         items.push({
           key: spot.x + spot.y,
           draw: () => {
             c.save();
             c.globalAlpha = ease;
-            drawBot(c, spot.x, spot.y - (1 - ease) * 0.5, { name: bot.id, jacket }, t, busy);
+            c.translate(0, -(1 - ease) * 26);
+            drawBot(c, spot.x, spot.y, { name: bot.id, jacket }, t, now?.state === "busy", now?.state === "waiting");
             c.restore();
           },
         });
@@ -748,10 +813,10 @@ export default function HQ(props: HQProps) {
         if (pr.id === p.me.id) continue;
         const l = lerped.current.get(pr.id);
         if (!l) continue;
-        items.push({ key: l.x + l.y, draw: () => drawPerson(c, l.x, l.y, { name: pr.id, jacket: tone(pr.accent).base }, t, l.moving, false) });
+        items.push({ key: l.x + l.y, draw: () => drawPerson(c, l.x, l.y, { name: pr.id, jacket: tone(pr.accent).base, look: pr.look ?? undefined }, t, l.moving, false) });
       }
       const s = self.current;
-      items.push({ key: s.x + s.y, draw: () => drawPerson(c, s.x, s.y, { name: p.me.id, jacket: tone(p.me.accent).base }, t, s.moving, true) });
+      items.push({ key: s.x + s.y, draw: () => drawPerson(c, s.x, s.y, { name: p.me.id, jacket: tone(p.me.accent).base, look: p.me.look }, t, s.moving, true) });
 
       PLANTS.forEach((pl, i) => items.push({ key: pl.x + pl.y, draw: () => drawPlant(c, pl.x, pl.y, pl.s, t, i) }));
 
@@ -767,59 +832,41 @@ export default function HQ(props: HQProps) {
         const e2 = k2 < 0.5 ? 2 * k2 * k2 : 1 - Math.pow(-2 * k2 + 2, 2) / 2;
         const x = sl.from.x + (sl.to.x - sl.from.x) * e2;
         const y = sl.from.y + (sl.to.y - sl.from.y) * e2;
-        const z = 1.0 + Math.sin(Math.PI * e2) * 2.8;
-        const fade = k2 > 0.92 ? Math.max(0, 1 - (k2 - 0.92) / 0.08) : 1;
+        const z = 1.0 + Math.sin(Math.PI * e2) * sl.high;
+        const fade = k2 > 0.9 ? Math.max(0, 1 - (k2 - 0.9) / 0.1) : Math.min(1, k2 / 0.08);
         drawSlip(c, x, y, z, sl.spin * (1 - e2), fade);
-        const sp = project(x, y, z + 0.32);
-        c.save();
-        c.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const lx = v.ox + sp.x * v.scale;
-        const ly = v.oy + sp.y * v.scale;
-        c.font = `600 10px ${monoFace.current}`;
-        const tw = c.measureText(sl.ref).width + 12;
-        c.globalAlpha = fade;
-        c.beginPath();
-        c.roundRect(lx - tw / 2, ly - 16, tw, 16, 4);
-        c.fillStyle = INK.accent;
-        c.fill();
-        c.fillStyle = "#fffdf7";
-        c.textAlign = "center";
-        c.textBaseline = "middle";
-        c.fillText(sl.ref, lx, ly - 7.5);
-        c.restore();
       }
 
       tags.current = tags.current.filter((tg) => now < tg.start + tg.dur);
       for (const tg of tags.current) {
         if (now < tg.start) continue;
         const k3 = (now - tg.start) / tg.dur;
-        const sp = project(tg.x, tg.y, tg.z + k3 * 0.6);
+        const sp = project(tg.x, tg.y, tg.z + k3 * 0.5);
         const a = k3 < 0.12 ? k3 / 0.12 : k3 > 0.75 ? Math.max(0, (1 - k3) / 0.25) : 1;
         c.save();
         c.setTransform(dpr, 0, 0, dpr, 0, 0);
         c.globalAlpha = a;
         const lx = v.ox + sp.x * v.scale;
         const ly = v.oy + sp.y * v.scale;
-        c.font = `600 10.5px ${monoFace.current}`;
-        const tw = c.measureText(tg.text).width + 14;
+        c.font = `650 12px ${bodyFace.current}`;
+        const tw = c.measureText(tg.text).width + 22;
+        c.shadowColor = "rgba(22,22,40,0.25)";
+        c.shadowBlur = 14;
+        c.shadowOffsetY = 6;
         c.beginPath();
-        c.roundRect(lx - tw / 2, ly - 18, tw, 18, 9);
-        c.fillStyle = tg.tone === "moss" ? "#3f7a4b" : tg.tone === "accent" ? INK.accent : "rgba(252,249,242,0.96)";
+        c.roundRect(lx - tw / 2, ly - 24, tw, 24, 12);
+        c.fillStyle = tg.tone === "moss" ? "#1f8a4f" : tg.tone === "accent" ? INK.accent : "rgba(255,255,255,0.96)";
         c.fill();
-        if (tg.tone === "faint") {
-          c.strokeStyle = "rgba(38,34,28,0.14)";
-          c.lineWidth = 1;
-          c.stroke();
-        }
-        c.fillStyle = tg.tone === "faint" ? "#7a6f5d" : "#fffdf7";
+        c.shadowColor = "transparent";
+        c.fillStyle = tg.tone === "faint" ? "#4e4e57" : "#ffffff";
         c.textAlign = "center";
         c.textBaseline = "middle";
-        c.fillText(tg.text, lx, ly - 8.5);
+        c.fillText(tg.text, lx, ly - 11.5);
         c.restore();
       }
 
       /* Pin HTML labels to the room, scaled with it. */
-      const labelScale = Math.max(0.68, Math.min(1.05, v.scale / 1.2)).toFixed(3);
+      const labelScale = Math.max(0.72, Math.min(1.08, v.scale / 1.15)).toFixed(3);
       for (const [key, a] of anchors.current) {
         const el = anchorEls.current.get(key);
         if (!el) continue;
@@ -831,7 +878,7 @@ export default function HQ(props: HQProps) {
         if (!el) continue;
         const pos = pr.id === p.me.id ? s : lerped.current.get(pr.id);
         if (!pos) continue;
-        const sp = project(pos.x, pos.y, 2.1);
+        const sp = project(pos.x, pos.y, 2.05);
         el.style.transform = `translate3d(${(v.ox + sp.x * v.scale).toFixed(1)}px, ${(v.oy + sp.y * v.scale).toFixed(1)}px, 0) scale(${labelScale}) translate(-50%, -100%)`;
       }
     };
@@ -843,7 +890,7 @@ export default function HQ(props: HQProps) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [placed, answering]);
+  }, [placed]);
 
   /* ── HTML overlays ─────────────────────────────────────────────────── */
 
@@ -852,56 +899,77 @@ export default function HQ(props: HQProps) {
   for (const { group, slot } of placed) {
     const seats = seatsFor(slot, group.agents?.length ?? 1);
     const t = tone(group.accent);
-    const threadsIn = threads.filter((th) => th.group_id === group.id).length;
-    const busyAny = (group.agents ?? []).some((a) => answering.has(`${group.id}:${a.name}`));
+    const agents = group.agents ?? [];
+    const busyAgents = agents.filter((a) => activity.get(agentKey(group.id, a.name))?.state === "busy");
+    const chats = threads.filter((th) => th.group_id === group.id).length;
+    // The team's tag hangs at the front of its mat, clear of the figures' heads.
     overlay.push({
       key: `g:${group.id}`,
-      x: slot.table.x,
-      y: slot.table.y,
-      z: 3.45,
+      x: slot.table.x + slot.rug.r * 0.72,
+      y: slot.table.y + slot.rug.r * 0.72,
+      z: 0,
       ax: -50,
-      ay: -100,
+      ay: -40,
       node: (
-        <button
-          className="hq-card"
-          data-active={focusedGroupId === group.id}
-          data-tip={`${group.name} — ${group.blurb || "agent group"}. Click to open the thread.`}
-          onClick={() => onOpenGroup(group)}
-          style={{ borderTop: `3px solid ${t.base}` }}
-        >
-          <div className="hq-title sign">{group.name}</div>
-          <div className="hq-sub">
-            {busyAny ? (
-              <span style={{ color: "var(--amber)" }}>answering now</span>
-            ) : (
+        <button className="hq-card" data-active={focusedGroupId === group.id} onClick={() => onOpenGroup(group)} aria-label={`Open ${group.name}`}>
+          <div className="flex items-center gap-2">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: t.base, boxShadow: `0 0 0 3px ${t.glow}0.22)` }} />
+            <span className="hq-title sign">{group.name}</span>
+            {group.acl === "private" && (
+              <span className="text-[10.5px] font-semibold" style={{ color: "var(--text-faint)" }}>
+                private
+              </span>
+            )}
+          </div>
+          <div className="hq-sub flex items-center gap-1.5 pl-[18px]">
+            {busyAgents.length ? (
               <>
-                {group.agents?.length ?? 0} agents · {threadsIn} thread{threadsIn === 1 ? "" : "s"}
+                <span className="thinking" aria-hidden>
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span style={{ color: "var(--violet-hi)" }}>
+                  {busyAgents.map((a) => a.name).join(" & ")} {busyAgents.length > 1 ? "are" : "is"} thinking
+                </span>
               </>
+            ) : (
+              <span>
+                {agents.map((a) => a.name).join(" · ") || "No agents yet"}
+                {chats ? <span style={{ color: "var(--text-faint)" }}> · {chats} chat{chats === 1 ? "" : "s"}</span> : null}
+              </span>
             )}
           </div>
         </button>
       ),
     });
 
+    // A speech bubble over each agent that is working.
     seats.forEach((seat, i) => {
-      const agent = group.agents?.[i];
+      const agent = agents[i];
       if (!agent) return;
-      const busy = answering.has(`${group.id}:${agent.name}`);
+      const now = activity.get(agentKey(group.id, agent.name));
+      if (now?.state !== "busy") return;
       overlay.push({
         key: `a:${group.id}:${i}`,
-        x: seat.agent.x + (seat.chair.x - slot.table.x) * 0.55,
-        y: seat.agent.y + (seat.chair.y - slot.table.y) * 0.55,
-        z: 2.15,
+        x: seat.agent.x,
+        y: seat.agent.y,
+        z: 2.35,
         ax: -50,
         ay: -100,
         node: (
-          <button className="hq-chip" onClick={() => onOpenGroup(group)} data-tip={agent.role}>
-            <span
-              className="dot"
-              style={{ background: busy ? "#f0c278" : "#7fbf8a", animation: busy ? "breathe 0.9s ease-in-out infinite" : undefined }}
-            />
-            {agent.name}
-            {busy && <span style={{ opacity: 0.7, letterSpacing: ".06em" }}>· typing</span>}
+          <button className="hq-bubble a-pop" onClick={() => onOpenGroup(group)}>
+            <span className="thinking shrink-0" aria-hidden>
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="font-bold">{agent.name}</span>
+              <span className="line-clamp-1" style={{ color: "var(--text-dim)" }}>
+                {now.doing}
+              </span>
+            </span>
           </button>
         ),
       });
@@ -909,37 +977,45 @@ export default function HQ(props: HQProps) {
   }
 
   for (const { bot, spot } of placedBots) {
-    const busy = botsBusy.has(bot.id);
-    const waiting = botsWaiting.has(bot.id);
+    const now = activity.get(`b:${bot.id}`);
+    const state = now?.state ?? "idle";
     overlay.push({
       key: `b:${bot.id}`,
       x: spot.x,
       y: spot.y,
-      z: 1.62,
+      z: state === "busy" || state === "waiting" ? 2.25 : 1.95,
       ax: -50,
       ay: -100,
-      node: (
-        <button
-          className="hq-chip"
-          onClick={() => onOpenBot(bot.id)}
-          data-tip={bot.blurb || `${bot.tools.length} tools · ${bot.autonomy === "ask" ? "asks first" : "unattended"}`}
-        >
-          <span
-            className="dot"
-            style={{
-              background: waiting ? "#f0c278" : busy ? "#f0c278" : bot.enabled ? "#7fbf8a" : "#9a9186",
-              animation: busy || waiting ? "breathe 0.9s ease-in-out infinite" : undefined,
-            }}
-          />
-          <span aria-hidden>{bot.avatar}</span>
-          {bot.name}
-          {waiting ? (
-            <span style={{ opacity: 0.75, letterSpacing: ".06em" }}>· needs you</span>
-          ) : busy ? (
-            <span style={{ opacity: 0.7, letterSpacing: ".06em" }}>· running</span>
-          ) : null}
-        </button>
-      ),
+      node:
+        state === "busy" || state === "waiting" ? (
+          <button className={`hq-bubble a-pop ${state === "waiting" ? "needs" : ""}`} onClick={() => onOpenBot(bot.id)}>
+            {state === "waiting" ? (
+              <span className="dot shrink-0" style={{ background: "#f2a627", width: 8, height: 8 }} />
+            ) : (
+              <span className="thinking shrink-0" aria-hidden>
+                <i />
+                <i />
+                <i />
+              </span>
+            )}
+            <span className="flex min-w-0 flex-col">
+              <span className="font-bold">
+                <span aria-hidden>{bot.avatar}</span> {bot.name}
+              </span>
+              <span className="line-clamp-1" style={{ color: state === "waiting" ? "var(--amber)" : "var(--text-dim)" }}>
+                {now?.doing}
+              </span>
+            </span>
+          </button>
+        ) : (
+          <button className="hq-chip" onClick={() => onOpenBot(bot.id)} data-tip={bot.blurb || "An agent that takes tasks"}>
+            <span aria-hidden className="text-[13px] leading-none">
+              {bot.avatar}
+            </span>
+            {bot.name}
+            {state === "off" && <span style={{ color: "var(--text-faint)", fontWeight: 500 }}>off</span>}
+          </button>
+        ),
     });
   }
 
@@ -953,55 +1029,27 @@ export default function HQ(props: HQProps) {
     ay: -100,
     node: (
       <button className="hq-card" onClick={() => onOpenZone("library")} data-tip={TIP.library}>
-        <div className="hq-title sign">Decision library</div>
+        <div className="hq-title sign">Team knowledge</div>
         <div className="hq-sub">
-          {props.decisionTotal} records · <span style={{ color: "var(--green)" }}>{props.inForce} in force</span>
+          {props.inForce} decision{props.inForce === 1 ? "" : "s"} in use
         </div>
       </button>
     ),
   });
-  overlay.push({
-    key: "z:review",
-    ...z.review.anchor,
-    ax: -50,
-    ay: -100,
-    node:
-      props.reviewCount > 0 ? (
-        <button className="hq-callout flex items-center gap-2.5" onClick={() => onOpenZone("review")} data-tip={TIP.review}>
-          <span className="sign" style={{ fontSize: 22, lineHeight: 1 }}>
-            {props.reviewCount}
-          </span>
-          <span className="sign text-left" style={{ fontSize: 9.5, letterSpacing: ".14em", lineHeight: 1.25 }}>
-            waiting
-            <br />
-            for review
-          </span>
-        </button>
-      ) : (
-        <button className="hq-card" onClick={() => onOpenZone("review")} data-tip={TIP.review}>
-          <div className="hq-title sign">Review desk</div>
-          <div className="hq-sub">tray is clear</div>
+  if (props.reviewCount > 0) {
+    overlay.push({
+      key: "z:review",
+      ...z.review.anchor,
+      ax: -50,
+      ay: -100,
+      node: (
+        <button className="hq-callout" onClick={() => onOpenZone("review")} data-tip={TIP.review}>
+          <span className="count tnum">{props.reviewCount}</span>
+          <span className="text-[12.5px] font-semibold">to check</span>
         </button>
       ),
-  });
-  overlay.push({
-    key: "z:inspector",
-    ...z.inspector.anchor,
-    ax: -50,
-    ay: -100,
-    node: (
-      <button className="hq-card" onClick={() => onOpenZone("inspector")} data-tip={TIP.inspector}>
-        <div className="hq-title sign">Inspector</div>
-        <div className="hq-sub">
-          <span style={{ color: props.health.presence ? "var(--green)" : "var(--amber)" }}>realtime {props.health.presence ? "✓" : "…"}</span>
-          {" · "}
-          <span style={{ color: props.health.db === "SUBSCRIBED" ? "var(--green)" : "var(--amber)" }}>
-            sync {props.health.db === "SUBSCRIBED" ? "✓" : "…"}
-          </span>
-        </div>
-      </button>
-    ),
-  });
+    });
+  }
   overlay.push({
     key: "z:pinned",
     ...z.pinned.anchor,
@@ -1009,8 +1057,8 @@ export default function HQ(props: HQProps) {
     ay: -100,
     node: (
       <button className="hq-card" onClick={() => onOpenZone("pinned")} data-tip={TIP.pinned}>
-        <div className="hq-title sign">Pinned notes</div>
-        <div className="hq-sub">{props.pinnedCount} on the board</div>
+        <div className="hq-title sign">Team notes</div>
+        <div className="hq-sub">{props.pinnedCount} pinned</div>
       </button>
     ),
   });
@@ -1020,13 +1068,16 @@ export default function HQ(props: HQProps) {
     ax: -50,
     ay: -100,
     node: (
-      <button className="hq-card" onClick={() => onOpenZone("reception")} data-tip={TIP.reception}>
-        <div className="hq-title sign">Reception</div>
-        <div className="hq-sub">
-          {overflow > 0 ? `${overflow} more group${overflow === 1 ? "" : "s"} · ` : ""}
-          {botOverflow > 0 ? `${botOverflow} bot${botOverflow === 1 ? "" : "s"} off the floor · ` : ""}
-          <span style={{ color: "var(--violet)" }}>add an agent group</span>
-        </div>
+      <button className="hq-callout" onClick={() => onOpenZone("reception")} data-tip={TIP.reception}>
+        <span className="count" style={{ background: "#fff", color: "var(--ink)" }} aria-hidden>
+          +
+        </span>
+        <span className="text-[12.5px] font-semibold">
+          New agent team
+          {overflow > 0 || botOverflow > 0 ? (
+            <span className="font-medium opacity-60"> · {overflow + botOverflow} not on the floor</span>
+          ) : null}
+        </span>
       </button>
     ),
   });
@@ -1036,20 +1087,8 @@ export default function HQ(props: HQProps) {
     ax: -50,
     ay: -100,
     node: (
-      <button className="hq-card" onClick={() => onOpenZone("lounge")} data-tip={TIP.lounge}>
-        <div className="hq-title sign">How it works</div>
-        <div className="hq-sub">shared memory · evaluate</div>
-      </button>
-    ),
-  });
-  overlay.push({
-    key: "z:sign",
-    ...z.sign.anchor,
-    ax: -50,
-    ay: -100,
-    node: (
-      <button className="hq-chip light" onClick={() => onOpenZone("sign")} data-tip={TIP.sign}>
-        Rename company
+      <button className="hq-chip" onClick={() => onOpenZone("lounge")} data-tip={TIP.lounge}>
+        How it works
       </button>
     ),
   });
@@ -1058,7 +1097,7 @@ export default function HQ(props: HQProps) {
   });
 
   return (
-    <div ref={wrapRef} className="absolute inset-0 overflow-hidden" style={{ background: "#e4e0d4" }}>
+    <div ref={wrapRef} className="absolute inset-0 overflow-hidden" style={{ background: "#e6e5e1" }}>
       <canvas
         ref={canvasRef}
         className="block h-full w-full touch-none"
@@ -1068,14 +1107,14 @@ export default function HQ(props: HQProps) {
           hoverRef.current = null;
           if (tipRef.current) tipRef.current.hidden = true;
         }}
-        aria-label="The HQ: a loft office with agent groups at round tables and a decision library on a timber platform"
+        aria-label="The office: a diorama with teams of AI agents at round tables, team knowledge shelves, and the people in the room"
         role="img"
       />
       <div
         ref={tipRef}
         hidden
         className="tip-float pointer-events-none absolute z-30"
-        style={{ transform: "translate(-50%, calc(-100% - 10px))" }}
+        style={{ transform: "translate(-50%, calc(-100% - 14px))" }}
       />
       <div className="pointer-events-none absolute inset-0">
         {overlay.map((o) => (
@@ -1102,28 +1141,38 @@ export default function HQ(props: HQProps) {
                 if (el) peerEls.current.set(pr.id, el);
                 else peerEls.current.delete(pr.id);
               }}
-              className="absolute left-0 top-0 flex flex-col items-center gap-1 will-change-transform"
+              className="absolute left-0 top-0 flex flex-col items-center gap-1.5 will-change-transform"
               style={{ transform: "translate3d(-9999px,-9999px,0)", transformOrigin: "0 0" }}
             >
-              {pr.activeThreadTitle && (
+              {pr.activeThreadTitle && !isSelf && (
                 <button
-                  className="hq-chip pointer-events-auto relative"
-                  style={{ maxWidth: 220, textTransform: "none", letterSpacing: 0, fontFamily: "var(--face-body)", fontSize: 11, fontWeight: 500 }}
-                  onClick={() => !isSelf && onOpenPeer(pr)}
-                  data-tip={pr.activeThreadTitle}
+                  className="hq-bubble pointer-events-auto"
+                  style={{ boxShadow: "var(--shadow-card)" }}
+                  onClick={() => onOpenPeer(pr)}
+                  data-tip={`${pr.name} is in ${pr.activeGroupName ?? "a chat"}: ${pr.activeThreadTitle}`}
                 >
-                  <span className="dot" style={{ background: t.hi }} />
-                  <span className="truncate">{pr.activeThreadTitle}</span>
+                  {pr.typing ? (
+                    <span className="thinking shrink-0" aria-hidden>
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  ) : (
+                    <span className="dot shrink-0" style={{ background: t.base }} />
+                  )}
+                  <span className="line-clamp-1" style={{ color: "var(--text-dim)" }}>
+                    {pr.activeGroupName ? <strong style={{ color: "var(--text)" }}>{pr.activeGroupName} · </strong> : null}
+                    {pr.activeThreadTitle}
+                  </span>
                 </button>
               )}
               <button
-                className="hq-chip light pointer-events-auto relative"
-                onClick={() => !isSelf && onOpenPeer(pr)}
-                data-tip={isSelf ? "That's you. Click your name in the top bar to rename." : `Open ${pr.name}'s current thread`}
-                style={{ cursor: isSelf ? "default" : "pointer" }}
+                className={`hq-chip pointer-events-auto relative ${isSelf ? "dark" : ""}`}
+                onClick={() => (isSelf ? onEditSelf?.() : onOpenPeer(pr))}
+                data-tip={isSelf ? "That's you. Click to change how you look." : `See what ${pr.name} is working on`}
               >
-                <span className="dot" style={{ background: t.base }} />
-                {isSelf ? `${pr.name} · you` : pr.name}
+                <PersonFace name={pr.name} accent={pr.accent} look={isSelf ? me.look : pr.look} size={16} />
+                {isSelf ? "You" : pr.name}
               </button>
             </div>
           );

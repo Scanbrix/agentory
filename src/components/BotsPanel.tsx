@@ -23,6 +23,7 @@ export default function BotsPanel({
   httpEnabled,
   sandboxEnabled,
   initialBotId,
+  createNonce,
   onClose,
   onOpenByok,
 }: {
@@ -33,11 +34,16 @@ export default function BotsPanel({
   httpEnabled: boolean;
   sandboxEnabled: boolean;
   initialBotId: string | null;
+  createNonce?: number;
   onClose: () => void;
   onOpenByok: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialBotId);
   const [modal, setModal] = useState<{ open: boolean; editing: Bot | null }>({ open: false, editing: null });
+
+  useEffect(() => {
+    if (createNonce) setModal({ open: true, editing: null });
+  }, [createNonce]);
 
   const selected = api.bots.find((b) => b.id === selectedId) ?? null;
 

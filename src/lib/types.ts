@@ -62,11 +62,14 @@ export interface Message {
   created_at: string;
 }
 
+import type { Look } from "./look";
+
 /** Live state broadcast over Supabase Realtime — never persisted. */
 export interface Peer {
   id: string;
   name: string;
   accent: Accent;
+  look?: Look;
   x: number;
   y: number;
   /** Which thread they're reading right now — this is the "see your teammate's agent thread" signal. */

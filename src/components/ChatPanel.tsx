@@ -16,6 +16,8 @@ import { Empty, Icon } from "./ui";
 import BranchTree from "./BranchTree";
 import { ago } from "./MemoryPane";
 import { RetrievalView, SectionsView, WithCitations } from "./TraceParts";
+import { composeWithFiles, ingestFiles, type AttachedDoc } from "@/lib/attachments";
+import { ACCEPT } from "@/lib/parseDocument";
 
 type Tab = "thread" | "branches" | "memory" | "context";
 
@@ -28,6 +30,9 @@ interface Streaming {
   error: string | null;
   done: boolean;
 }
+
+/** Survives Strict Mode remounts so an ask-bar question is posted once. */
+const consumedSeeds = new Set<number>();
 
 export default function ChatPanel({
   group,
@@ -45,8 +50,10 @@ export default function ChatPanel({
   onOpenTrace,
   onOpenExtract,
   onOpenGroup,
+  seedAsk,
+  onSeedConsumed,
 }: {
-  group: AgentGroup;
+  group: AgentGroup | null;
   api: RoomApi;
   me: Identity;
   byok: ByokConfig;
@@ -61,21 +68,27 @@ export default function ChatPanel({
   onOpenTrace: (traceId: string) => void;
   onOpenExtract: () => void;
   onOpenGroup: (groupId: string, threadId: string) => void;
+  /** A question from the office ask bar; sent once this desk is open. */
+  seedAsk?: { text: string; groupId: string | null; agentName?: string; n: number } | null;
+  onSeedConsumed?: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("thread");
   const [draft, setDraft] = useState("");
   const [stream, setStream] = useState<Streaming | null>(null);
   const [agentIdx, setAgentIdx] = useState(0);
-  const [memDraft, setMemDraft] = useState(group.memory);
+  const [memDraft, setMemDraft] = useState(group?.memory ?? "");
   const [dryRunNote, setDryRunNote] = useState<string | null>(null);
+  const [files, setFiles] = useState<AttachedDoc[]>([]);
+  const [parsing, setParsing] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const tn = tone(group.accent);
-  const agents = group.agents ?? [];
+  const tn = tone(group?.accent ?? "violet");
+  const agents = group?.agents ?? [];
   const agent: AgentSpec | null = agents[agentIdx] ?? agents[0] ?? null;
 
-  const threads = api.tree(group.id);
+  const threads = api.tree(group?.id ?? null);
   const messages = activeThreadId ? api.messagesFor(activeThreadId) : [];
   const inherited = useMemo(
     () => (activeThreadId ? api.inheritedContext(activeThreadId) : []),
@@ -110,6 +123,7 @@ export default function ChatPanel({
         decisions: api.decisions,
         edges: api.edges,
         roomTalk,
+        teams: group ? undefined : api.groups,
       });
       return { retrieval, prompt, roomTalk };
     },
@@ -138,10 +152,10 @@ export default function ChatPanel({
   ];
 
   // Group swapped under us: reset local view state.
-  const groupId = group.id;
+  const groupId = group?.id ?? null;
   useEffect(() => {
     setAgentIdx(0);
-    setMemDraft(group.memory);
+    setMemDraft(group?.memory ?? "");
     setTab("thread");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupId]);
@@ -172,7 +186,7 @@ export default function ChatPanel({
   /* ── Send ─────────────────────────────────────────────────────────── */
 
   const send = useCallback(async (preset?: string) => {
-    const text = (preset ?? draft).trim();
+    const text = (preset ?? composeWithFiles(draft, files)).trim();
     if (!text || (stream && !stream.done)) return;
     if (!resolved) {
       onOpenByok();
@@ -182,13 +196,14 @@ export default function ChatPanel({
 
     let threadId = activeThreadId;
     if (!threadId) {
-      const t = await api.createThread(group.id, titleFrom(text), me.name);
+      const t = await api.createThread(group?.id ?? null, titleFrom(text), me.name);
       if (!t) return;
       threadId = t.id;
       setActiveThreadId(t.id);
     }
 
     setDraft("");
+    setFiles([]);
     setDryRunNote(null);
     const priorMessages = api.messagesFor(threadId);
     await api.addMessage({
@@ -219,7 +234,7 @@ export default function ChatPanel({
       persist: {
         roomId: api.room.id,
         threadId,
-        groupId: group.id,
+        groupId: group?.id ?? null,
         messageId,
         traceId,
         actor: me.name,
@@ -273,11 +288,11 @@ export default function ChatPanel({
     }
   }, [
     draft,
-    stream,
+    files,
     resolved,
     activeThreadId,
     api,
-    group.id,
+    group?.id,
     me.name,
     agent,
     assemble,
@@ -287,12 +302,26 @@ export default function ChatPanel({
     setTyping,
   ]);
 
+  useEffect(() => {
+    if (!seedAsk || (seedAsk.groupId ?? null) !== (group?.id ?? null) || !seedAsk.text.trim()) return;
+    if (consumedSeeds.has(seedAsk.n)) return;
+    consumedSeeds.add(seedAsk.n);
+    if (seedAsk.agentName && agents.length) {
+      const i = agents.findIndex((a) => a.name === seedAsk.agentName);
+      if (i >= 0) setAgentIdx(i);
+    }
+    const text = seedAsk.text;
+    onSeedConsumed?.();
+    void send(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seedAsk?.n, group?.id]);
+
   const postNote = useCallback(async () => {
     const text = draft.trim();
     if (!text || !api.room) return;
     let threadId = activeThreadId;
     if (!threadId) {
-      const t = await api.createThread(group.id, titleFrom(text), me.name);
+      const t = await api.createThread(group?.id ?? null, titleFrom(text), me.name);
       if (!t) return;
       threadId = t.id;
       setActiveThreadId(t.id);
@@ -306,7 +335,7 @@ export default function ChatPanel({
       agent_name: null,
       model: null,
     });
-  }, [draft, api, activeThreadId, group.id, me.name, setActiveThreadId]);
+  }, [draft, api, activeThreadId, group?.id, me.name, setActiveThreadId]);
 
   /* ── Dry run: validate memory without a key or any model spend ────── */
 
@@ -319,7 +348,7 @@ export default function ChatPanel({
       kind: "dry_run",
       status: "ok",
       thread_id: activeThreadId,
-      group_id: group.id,
+      group_id: group?.id ?? null,
       actor: me.name,
       agent_name: agent?.name ?? null,
       model: resolved?.model ?? null,
@@ -341,7 +370,7 @@ export default function ChatPanel({
     setTab("context");
     if (!draft.trim()) return;
     // Keep the typed question so the context tab previews exactly this run.
-  }, [draft, lastUserText, api, assemble, activeThreadId, group.id, me.name, agent, resolved, inherited.length]);
+  }, [draft, lastUserText, api, assemble, activeThreadId, group?.id, me.name, agent, resolved, inherited.length]);
 
   const branchFrom = async (m: Message) => {
     const src = api.threads.find((t) => t.id === m.thread_id);
@@ -354,7 +383,7 @@ export default function ChatPanel({
   };
 
   const newThread = async () => {
-    const t = await api.createThread(group.id, "New thread", me.name);
+    const t = await api.createThread(group?.id ?? null, "New thread", me.name);
     if (t) {
       setActiveThreadId(t.id);
       setTab("thread");
@@ -377,29 +406,31 @@ export default function ChatPanel({
           <div
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-[14px] font-semibold"
             style={{
-              background: `linear-gradient(180deg, ${glowAt(group.accent, 0.34)}, ${glowAt(group.accent, 0.1)})`,
-              border: `1px solid ${glowAt(group.accent, 0.6)}`,
+              background: `linear-gradient(180deg, ${glowAt(group?.accent ?? "violet", 0.34)}, ${glowAt(group?.accent ?? "violet", 0.1)})`,
+              border: `1px solid ${glowAt(group?.accent ?? "violet", 0.6)}`,
               color: tn.ink,
             }}
           >
-            {group.name[0]?.toUpperCase()}
+            {group ? group.name[0]?.toUpperCase() : <Icon.Sparkle size={15} />}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <h2 className="h-title truncate">{group.name}</h2>
-              {group.acl === "private" && (
+              <h2 className="h-title truncate">{group?.name ?? "Office"}</h2>
+              {group?.acl === "private" && (
                 <span style={{ color: "var(--text-faint)" }} title="Only its owner sees this group">
                   <Icon.Lock size={11.5} />
                 </span>
               )}
             </div>
             <p className="h-sub mt-0.5 line-clamp-1" style={{ fontSize: 12 }}>
-              {group.blurb || `${agents.length} agent${agents.length === 1 ? "" : "s"}`}
+              {group ? group.blurb || `${agents.length} agent${agents.length === 1 ? "" : "s"}` : "Company memory · everyone can read this"}
             </p>
           </div>
-          <button className="btn btn-icon btn-ghost" onClick={onEditGroup} aria-label="Edit group" data-tip="Edit this group's name, agents and persona">
-            <Icon.Users size={14} />
-          </button>
+          {group && (
+            <button className="btn btn-icon btn-ghost" onClick={onEditGroup} aria-label="Edit team" data-tip="Edit this team's name, agents and persona">
+              <Icon.Users size={14} />
+            </button>
+          )}
           <button className="btn btn-icon btn-ghost" onClick={onClose} aria-label="Close panel" data-tip="Close this panel">
             <Icon.Close size={14} />
           </button>
@@ -411,9 +442,9 @@ export default function ChatPanel({
         >
           {(
             [
-              ["thread", "Thread", "The conversation with this agent"],
+              ["thread", "Thread", "This conversation"],
               ["branches", `Branches${threads.length ? ` ${countAll(threads)}` : ""}`, "Forked threads. A branch inherits messages only up to the fork point."],
-              ["memory", "Group", "Notes only this group's agents see, on top of company memory"],
+              ...(group ? ([["memory", "Team", "Notes only this team's agents see, on top of company memory"]] as [Tab, string, string][]) : []),
               ["context", "Context", "Exactly what would be sent to the model, including held-back records"],
             ] as [Tab, string, string][]
           ).map(([k, label, tip]) => (
@@ -455,7 +486,7 @@ export default function ChatPanel({
           </div>
         )}
 
-        {tab === "memory" && (
+        {tab === "memory" && group && (
           <div className="scroll h-full px-3.5 py-3">
             <p className="h-sub mb-2" style={{ fontSize: 12 }}>
               Notes only this group&apos;s agents see, on top of pinned company notes and decision memory.
@@ -591,11 +622,13 @@ export default function ChatPanel({
               <div className="flex flex-col gap-3 px-0.5 pt-6">
                 <Empty
                   icon={<Icon.Sparkle size={17} />}
-                  title={agent ? `Ask ${agent.name}` : "Start the thread"}
+                  title={agent ? `Ask ${agent.name}` : "Ask anything"}
                   body={
                     resolved
-                      ? `${agent?.name ?? "The agent"} reads confirmed decisions and other tables' chats. Type below, or post a note the rest of the room can retrieve.`
-                      : `${agent?.name ?? "The agent"} searches confirmed decisions before answering. Add a key to send, or dry-run first.`
+                      ? group
+                        ? `${agent?.name ?? "The agent"} reads confirmed decisions and other tables' chats. Type below, or attach a file.`
+                        : "This chat uses company memory. Attach a file, or pick a specialist team from the bar if you need one."
+                      : "Add a key to send. You can still attach a file and dry-run retrieval first."
                   }
                 />
                 <div className="flex flex-wrap gap-1.5">
@@ -648,14 +681,14 @@ export default function ChatPanel({
                   <MessageRow
                     key={m.id}
                     m={m}
-                    accent={group.accent}
+                    accent={group?.accent ?? "violet"}
                     onBranch={() => branchFrom(m)}
                     onOpenDecision={onOpenDecision}
                     traceId={m.role === "assistant" ? traceFor(m.id)?.id : undefined}
                     onOpenTrace={onOpenTrace}
                   />
                 ))}
-                {stream && !savedArrived && <StreamRow s={stream} accent={group.accent} onOpenTrace={onOpenTrace} />}
+                {stream && !savedArrived && <StreamRow s={stream} accent={group?.accent ?? "violet"} onOpenTrace={onOpenTrace} />}
               </ul>
             )}
           </div>
@@ -674,7 +707,7 @@ export default function ChatPanel({
                   className="chip transition-all"
                   style={
                     i === agentIdx
-                      ? { color: tn.ink, borderColor: glowAt(group.accent, 0.55), background: glowAt(group.accent, 0.14) }
+                      ? { color: tn.ink, borderColor: glowAt(group?.accent ?? "violet", 0.55), background: glowAt(group?.accent ?? "violet", 0.14) }
                       : undefined
                   }
                   data-tip={a.role}
@@ -686,12 +719,30 @@ export default function ChatPanel({
           )}
 
           <div className="rounded-xl px-2.5 py-2 transition-all" style={{ background: "rgba(var(--ink-rgb),.035)", border: "1px solid var(--line)" }}>
+            {files.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {files.map((f, i) => (
+                  <span key={`${f.name}-${i}`} className="chip" style={{ height: 26 }}>
+                    <Icon.Doc size={12} />
+                    <span className="max-w-[140px] truncate">{f.name}</span>
+                    <button
+                      className="btn btn-icon btn-ghost"
+                      style={{ width: 18, height: 18 }}
+                      aria-label={`Remove ${f.name}`}
+                      onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                    >
+                      <Icon.Close size={10} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <textarea
               ref={taRef}
               className="w-full resize-none bg-transparent text-[13px] leading-[1.55] outline-none"
               style={{ color: "var(--text)", minHeight: 38, maxHeight: 130 }}
               rows={2}
-              placeholder={agent ? `Message ${agent.name}…` : "Message the group…"}
+              placeholder={agent ? `Message ${agent.name}…` : "Ask anything…"}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -703,6 +754,32 @@ export default function ChatPanel({
               }}
             />
             <div className="mt-1 flex items-center gap-1.5">
+              <button
+                className="btn btn-icon btn-ghost"
+                style={{ width: 28, height: 28 }}
+                aria-label="Attach a file"
+                data-tip="PDF, Word or Markdown — read on this device"
+                disabled={parsing || busy}
+                onClick={() => fileRef.current?.click()}
+              >
+                {parsing ? <span className="spinner" /> : <Icon.Paperclip size={14} />}
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                hidden
+                multiple
+                accept={ACCEPT}
+                onChange={(e) => {
+                  if (e.target.files) {
+                    void ingestFiles(e.target.files).then(({ docs, warnings }) => {
+                      setFiles((prev) => [...prev, ...docs]);
+                      if (warnings[0]) setDryRunNote(warnings[0]);
+                    });
+                  }
+                  e.target.value = "";
+                }}
+              />
               <span className="chip" data-tip={`Chat uses ${LOCKED_KIRA_LABEL}. The demo does not let you change it.`}>
                 {resolved?.demo ? "Free model" : resolved?.providerLabel ?? "No key"}
               </span>
@@ -734,11 +811,11 @@ export default function ChatPanel({
                 <button
                   className="btn btn-sm btn-primary"
                   onClick={() => void send()}
-                  disabled={!draft.trim() || busy}
-                  data-tip="Ask the agent. It will read decisions and other tables' chats."
+                  disabled={(!draft.trim() && files.length === 0) || busy}
+                  data-tip="Send. Company memory is read automatically."
                 >
                   {busy ? <span className="spinner" /> : <Icon.Send size={13.5} />}
-                  Ask
+                  Send
                 </button>
               )}
             </div>

@@ -2,8 +2,8 @@
 
 import type { Message, Peer } from "@/lib/types";
 import { tone, glowAt } from "@/lib/palette";
-import { initials } from "@/lib/identity";
 import { Empty, Icon } from "./ui";
+import { PersonFace } from "./Faces";
 
 /**
  * Clicking a teammate's avatar. The point of the product in one panel: you can
@@ -25,16 +25,7 @@ export default function PeerCard({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-start gap-2.5 px-3.5 pb-3 pt-3.5">
-        <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold"
-          style={{
-            background: `linear-gradient(180deg, ${tn.hi}, ${tn.base})`,
-            color: "var(--on-accent)",
-            boxShadow: `0 0 0 3px ${glowAt(peer.accent, 0.16)}`,
-          }}
-        >
-          {initials(peer.name)}
-        </span>
+        <PersonFace name={peer.name} accent={peer.accent} look={peer.look} size={36} />
         <div className="min-w-0 flex-1">
           <h2 className="h-title truncate">{peer.name}</h2>
           <div className="mt-1 flex items-center gap-1.5">

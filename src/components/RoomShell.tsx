@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import HQ, { type NearTarget } from "./hq/HQ";
 import MemoryRail, { type RailTab } from "./MemoryRail";
 import DecisionModal from "./DecisionModal";
@@ -12,39 +12,50 @@ import PeerCard from "./PeerCard";
 import ByokModal from "./ByokModal";
 import BotsPanel from "./BotsPanel";
 import GroupModal, { type GroupDraft } from "./GroupModal";
-import ActivityFeed, { type FeedAction } from "./ActivityFeed";
+import { useRecent, type FeedAction } from "./ActivityFeed";
 import HowItWorks from "./HowItWorks";
 import { Logo } from "./Logo";
+import Roster from "./Roster";
+import AskBar, { type AskTarget } from "./AskBar";
+import AddMenu, { InviteModal } from "./AddMenu";
+import CharacterModal from "./CharacterModal";
+import { PersonFace } from "./Faces";
 import { CopyButton, Icon, TipLayer } from "./ui";
 import { useRoom } from "@/lib/useRoom";
 import { useBots } from "@/lib/useBots";
 import { usePresence } from "@/lib/usePresence";
-import { loadIdentity, saveIdentity, initials, type Identity } from "@/lib/identity";
+import { loadIdentity, saveIdentity, identityExists, type Identity } from "@/lib/identity";
 import { EMPTY_BYOK, loadByok, resolveKey, saveByok, type ByokConfig } from "@/lib/byok";
-import { tone } from "@/lib/palette";
 import { LOCKED_KIRA_LABEL } from "@/lib/model";
 import { supabaseConfigured } from "@/lib/supabase";
 import { HTTP_ENABLED, SANDBOX_ENABLED } from "@/lib/bots/catalog";
 import { DEMO_DISCLAIMER } from "@/lib/demo";
+import { officeNow } from "@/lib/activity";
+import { lookFromSeed } from "@/lib/look";
 import type { ZoneId } from "@/lib/hq/layout";
 import type { AgentGroup, Peer } from "@/lib/types";
 
 type Dock =
   | { kind: "group"; id: string }
+  | { kind: "office" }
   | { kind: "peer"; id: string }
   | { kind: "bots"; botId: string | null }
   | null;
 
 const ZONE_NAME: Record<ZoneId, string> = {
-  library: "the decision library",
+  library: "team knowledge",
   review: "the review desk",
   inspector: "the inspector",
-  pinned: "the pinned notes",
-  board: "the in-force board",
+  pinned: "team notes",
+  board: "the decisions board",
   reception: "reception",
   lounge: "how it works",
-  sign: "the company sign",
+  sign: "the company name",
 };
+
+const ROSTER_INSET = 320;
+const MEMORY_INSET = 374;
+const DOCK_INSET = 444;
 
 export default function RoomShell({ slug }: { slug: string }) {
   const [me, setMe] = useState<Identity | null>(null);
@@ -62,25 +73,28 @@ export default function RoomShell({ slug }: { slug: string }) {
   const [inspector, setInspector] = useState<{ open: boolean; traceId: string | null }>({ open: false, traceId: null });
   const [storyOpen, setStoryOpen] = useState(false);
   const [capture, setCapture] = useState(false);
+  const [listOpen, setListOpen] = useState(true);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [botCreateNonce, setBotCreateNonce] = useState(0);
+  const [seedAsk, setSeedAsk] = useState<{ text: string; groupId: string | null; agentName?: string; n: number } | null>(null);
+  const [lookOpen, setLookOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState<false | "person" | "huddle">(false);
 
   // localStorage does not exist during SSR, so identity and the BYOK config
   // can only be read once we are on the client.
   useEffect(() => {
+    const firstVisit = !identityExists();
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setMe(loadIdentity());
     setByok(loadByok());
     setCapture(new URLSearchParams(window.location.search).has("capture"));
+    if (window.innerWidth < 1100) setListOpen(false);
+    if (firstVisit) setLookOpen(true);
   }, []);
 
   const api = useRoom(slug);
   const bots = useBots(api.room?.id ?? null);
-
-  // What each bot character in the room is doing right now.
-  const botsBusy = useMemo(
-    () => new Set(bots.runs.filter((r) => r.status === "running").map((r) => r.bot_id)),
-    [bots.runs],
-  );
-  const botsWaiting = useMemo(() => new Set(bots.pending.map((p) => p.bot.id)), [bots.pending]);
+  const recent = useRecent(api);
 
   const openBot = useCallback((botId: string) => setDock({ kind: "bots", botId }), []);
 
@@ -89,6 +103,19 @@ export default function RoomShell({ slug }: { slug: string }) {
     () => api.groups.filter((g) => g.acl !== "private" || !g.owner_key || g.owner_key === me?.id),
     [api.groups, me?.id],
   );
+
+  const activityList = useMemo(
+    () =>
+      officeNow({
+        groups: visibleGroups,
+        traces: api.traces,
+        bots: bots.bots,
+        runs: bots.runs,
+        pending: bots.pending,
+      }),
+    [visibleGroups, api.traces, bots.bots, bots.runs, bots.pending],
+  );
+  const activity = useMemo(() => new Map(activityList.map((a) => [a.id, a])), [activityList]);
 
   const focusedGroup = useMemo(
     () => (dock?.kind === "group" ? visibleGroups.find((g) => g.id === dock.id) ?? null : null),
@@ -100,13 +127,13 @@ export default function RoomShell({ slug }: { slug: string }) {
     () => ({
       activeThreadId: activeThread?.id ?? null,
       activeThreadTitle: activeThread?.title ?? null,
-      activeGroupName: focusedGroup?.name ?? null,
+      activeGroupName: focusedGroup?.name ?? (dock?.kind === "office" ? "Office" : null),
       typing,
     }),
-    [activeThread?.id, activeThread?.title, focusedGroup?.name, typing],
+    [activeThread?.id, activeThread?.title, focusedGroup?.name, dock?.kind, typing],
   );
 
-  const fallbackMe: Identity = me ?? { id: "loading", name: "You", accent: "violet" };
+  const fallbackMe: Identity = me ?? { id: "loading", name: "You", accent: "violet", look: lookFromSeed(1) };
   const { peers, peersRef, connected, move, stats } = usePresence(api.room?.id ?? null, fallbackMe, presenceState);
   const focusedPeer: Peer | null = dock?.kind === "peer" ? peers.find((p) => p.id === dock.id) ?? null : null;
 
@@ -148,6 +175,10 @@ export default function RoomShell({ slug }: { slug: string }) {
       window.alert(err instanceof Error ? err.message : "Could not rename the company.");
     }
   }, [api]);
+
+  const renameSelf = useCallback(() => {
+    setLookOpen(true);
+  }, []);
 
   const openZone = useCallback(
     (z: ZoneId) => {
@@ -193,12 +224,26 @@ export default function RoomShell({ slug }: { slug: string }) {
           owner_key: d.acl === "private" ? groupModal.editing.owner_key || me?.id || "" : groupModal.editing.owner_key,
         });
       } else {
-        // New groups take the next free desk cluster in the HQ.
         const g = await api.createGroup({ ...d, owner_key: d.acl === "private" ? me?.id ?? "" : "" });
         if (g) openGroup(g);
       }
     },
     [api, groupModal.editing, openGroup, me?.id],
+  );
+
+  const ask = useCallback(
+    (target: AskTarget, text: string) => {
+      if (target.kind === "office") {
+        setDock({ kind: "office" });
+        const existing = api.threads.filter((t) => t.group_id === null);
+        setActiveThreadId(existing[existing.length - 1]?.id ?? null);
+        setSeedAsk({ text, groupId: null, n: Date.now() });
+        return;
+      }
+      openGroup(target.group);
+      setSeedAsk({ text, groupId: target.group.id, agentName: target.agent?.name, n: Date.now() });
+    },
+    [api.threads, openGroup],
   );
 
   /* ── Guards ───────────────────────────────────────────────────────── */
@@ -224,8 +269,14 @@ export default function RoomShell({ slug }: { slug: string }) {
           ? ZONE_NAME[near.zone]
           : null;
 
+  const showRoster = !capture && listOpen && !memory.open && api.status === "ready";
+  const showAsk = !capture && dock?.kind !== "group" && dock?.kind !== "office" && api.status === "ready";
+  const leftInset = capture ? 0 : memory.open ? MEMORY_INSET : showRoster ? ROSTER_INSET : 0;
+  const rightInset = !capture && dock ? DOCK_INSET : 0;
+  const panelBottom = showAsk ? 108 : 12;
+
   return (
-    <div className="relative h-dvh w-full overflow-hidden" style={{ background: "var(--bg)" }}>
+    <div className="relative h-dvh w-full overflow-hidden" style={{ background: "var(--studio)" }}>
       {!capture && <TipLayer />}
       {api.status === "ready" && (
         <HQ
@@ -234,8 +285,7 @@ export default function RoomShell({ slug }: { slug: string }) {
           peers={peers}
           groups={visibleGroups}
           bots={bots.bots}
-          botsBusy={botsBusy}
-          botsWaiting={botsWaiting}
+          activity={activity}
           roomName={api.room?.name ?? slug}
           tagline={api.isDemo ? "shared memory · everyone in the room" : "shared company memory"}
           inForce={memoryStats.inForce}
@@ -249,164 +299,160 @@ export default function RoomShell({ slug }: { slug: string }) {
           threads={api.threads}
           focusedGroupId={focusedGroup?.id ?? null}
           selfThreadTitle={activeThread?.title ?? null}
-          leftInset={memory.open ? 374 : 0}
-          rightInset={dock ? 444 : 0}
+          leftInset={leftInset}
+          rightInset={rightInset}
           onMove={move}
           onOpenGroup={openGroup}
           onOpenBot={openBot}
           onOpenPeer={openPeer}
           onOpenZone={openZone}
           onNear={setNear}
+          onEditSelf={() => setLookOpen(true)}
         />
       )}
 
       {!capture && (
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 p-3">
-        <div className="panel pointer-events-auto a-rise flex items-center gap-3 rounded-xl py-1.5 pl-2 pr-3">
-          <Logo size={30} />
-          <div className="leading-none">
-            <button
-              type="button"
-              onClick={() => void renameCompany()}
-              data-tip="Rename the fictional demo company. Seed notes that mention the old name update too, live for everyone in the room."
-              className="sign max-w-[180px] truncate whitespace-nowrap text-left sm:max-w-none"
-              style={{ fontSize: 12.5, letterSpacing: ".06em", color: "var(--text)" }}
-            >
-              {api.room?.name ?? "…"}
-            </button>
-            <div className="mt-1 flex items-center gap-1.5">
-              <span className="dot" style={{ background: connected ? "var(--green)" : "var(--amber)" }} />
-              <span className="mono" style={{ fontSize: 10.5, color: "var(--text-faint)" }}>
-                {connected ? `${peers.length} in the room` : "connecting…"}
-              </span>
-            </div>
-          </div>
-          {peers.length > 0 && (
-            <>
-              <div className="h-7 w-px" style={{ background: "var(--line)" }} />
-              <div className="flex -space-x-1.5">
-                {peers.slice(0, 5).map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => p.id !== me.id && openPeer(p)}
-                    data-tip={p.id === me.id ? `${p.name} (you)` : `${p.name}: see the thread they are looking at`}
-                    className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold transition-transform hover:z-10 hover:-translate-y-0.5"
-                    style={{ background: tone(p.accent).base, color: "var(--on-accent)", border: "2px solid var(--panel-solid)" }}
-                  >
-                    {initials(p.name)}
-                  </button>
-                ))}
+        <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 p-3">
+          <div className="panel pointer-events-auto a-rise flex items-center gap-2.5 rounded-2xl py-1.5 pl-2 pr-2">
+            <Logo size={28} />
+            <div className="min-w-0 leading-none">
+              <button
+                type="button"
+                onClick={() => void renameCompany()}
+                data-tip="Rename the company. Everyone in the office sees the new name."
+                className="sign max-w-[200px] truncate whitespace-nowrap text-left sm:max-w-[280px]"
+                style={{ fontSize: 15, letterSpacing: "-0.02em", color: "var(--text)" }}
+              >
+                {api.room?.name ?? "…"}
+              </button>
+              <div className="mt-1 flex items-center gap-1.5">
+                <span className="dot" style={{ background: connected ? "var(--green)" : "var(--amber)" }} />
+                <span className="text-[11.5px] font-medium" style={{ color: "var(--text-faint)" }}>
+                  {connected ? `${peers.length} here` : "connecting…"}
+                </span>
               </div>
-            </>
-          )}
-        </div>
-
-        {api.isDemo && (
-          <div
-            className="panel pointer-events-auto a-rise hidden cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 lg:flex"
-            data-tip={`${DEMO_DISCLAIMER} Click to rename.`}
-            onClick={() => void renameCompany()}
-          >
-            <span className="dot" style={{ background: "var(--amber)" }} />
-            <span className="text-[11.5px]" style={{ color: "var(--text-dim)" }}>
-              Fictional · click to rename
-            </span>
+            </div>
+            {!listOpen && !memory.open && (
+              <button
+                className="btn btn-icon btn-ghost btn-sm"
+                onClick={() => setListOpen(true)}
+                aria-label="Show who’s in the office"
+                data-tip="Who’s in the office"
+              >
+                <Icon.Sidebar size={15} />
+              </button>
+            )}
           </div>
-        )}
 
-        <div className="panel pointer-events-auto a-rise flex items-center gap-1.5 rounded-xl p-1.5">
-          <button
-            className="btn btn-sm"
-            onClick={() => setStoryOpen(true)}
-            data-tip="How this demo is meant to be evaluated"
-            aria-pressed={storyOpen}
-            style={storyOpen ? { borderColor: "rgba(var(--accent-rgb),.4)", color: "var(--violet)" } : undefined}
-          >
-            <Icon.Help size={12.5} />
-            <span className="hidden lg:inline">How it works</span>
-          </button>
-          <button
-            className="btn btn-sm"
-            onClick={() => setExtractOpen(true)}
-            data-tip="Drop a PDF or notes. Extraction runs on this device."
-          >
-            <Icon.Upload size={12.5} />
-            <span className="hidden lg:inline">Extract</span>
-          </button>
-          <button
-            className="btn btn-sm"
-            onClick={() => (memory.open ? setMemory((m) => ({ ...m, open: false })) : openMemory("decisions"))}
-            aria-pressed={memory.open}
-            data-tip="Decision library, review queue and pinned notes — the memory every agent reads"
-            style={memory.open ? { borderColor: "rgba(var(--accent-rgb),.4)", color: "var(--violet)" } : undefined}
-          >
-            <Icon.Brain size={12.5} />
-            <span className="hidden lg:inline">Memory</span>
-            {memoryStats.review > 0 && (
-              <span className="mono rounded px-1" style={{ fontSize: 10, background: "rgba(var(--amber-rgb),.16)", color: "var(--amber)" }}>
-                {memoryStats.review}
-              </span>
+          <div className="pointer-events-auto relative flex items-center gap-1.5">
+            <div className="panel a-rise flex items-center gap-1 rounded-2xl p-1.5">
+              <AddMenu
+                onTeam={() => setGroupModal({ open: true, editing: null })}
+                onBot={() => {
+                  setDock({ kind: "bots", botId: null });
+                  setBotCreateNonce((n) => n + 1);
+                }}
+                onInvite={() => setInviteOpen("person")}
+                onHuddle={() => setInviteOpen("huddle")}
+              />
+              <CopyButton label="Share" icon="share" />
+              <button
+                className="btn btn-sm"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setDetailsOpen((o) => !o)}
+                aria-expanded={detailsOpen}
+                aria-haspopup="menu"
+                data-tip="Knowledge, inspector, key, and how it works"
+                style={detailsOpen ? { background: "rgba(var(--ink-rgb),.1)" } : undefined}
+              >
+                Details
+                <Icon.ChevronDown size={12} className={detailsOpen ? "rotate-180" : undefined} />
+              </button>
+            </div>
+            {detailsOpen && (
+              <DetailsMenu
+                reviewCount={memoryStats.review}
+                botsPending={bots.pending.length}
+                botsRunning={bots.runs.some((r) => r.status === "running")}
+                tracesRunning={api.traces.some((t) => t.status === "running")}
+                keyLabel={resolved ? (resolved.demo ? LOCKED_KIRA_LABEL : resolved.providerLabel) : "Add a key"}
+                hasKey={!!resolved}
+                isDemo={api.isDemo}
+                me={me}
+                onHow={() => {
+                  setDetailsOpen(false);
+                  setStoryOpen(true);
+                }}
+                onMemory={() => {
+                  setDetailsOpen(false);
+                  memory.open ? setMemory((m) => ({ ...m, open: false })) : openMemory("decisions");
+                }}
+                onExtract={() => {
+                  setDetailsOpen(false);
+                  setExtractOpen(true);
+                }}
+                onInspector={() => {
+                  setDetailsOpen(false);
+                  setInspector({ open: true, traceId: null });
+                }}
+                onBots={() => {
+                  setDetailsOpen(false);
+                  setDock((d) => (d?.kind === "bots" ? null : { kind: "bots", botId: null }));
+                }}
+                onByok={() => {
+                  setDetailsOpen(false);
+                  setByokOpen(true);
+                }}
+                onRenameCompany={() => {
+                  setDetailsOpen(false);
+                  void renameCompany();
+                }}
+                onRenameSelf={() => {
+                  setDetailsOpen(false);
+                  renameSelf();
+                }}
+                onClose={() => setDetailsOpen(false)}
+              />
             )}
-          </button>
-          <button className="btn btn-sm" onClick={() => setInspector({ open: true, traceId: null })} data-tip="Run health checks and inspect traces — evidence the memory layer works">
-            <Icon.Pulse size={12.5} />
-            <span className="hidden lg:inline">Inspector</span>
-            {api.traces.some((t) => t.status === "running") && <span className="dot" style={{ background: "var(--amber)" }} />}
-          </button>
-          <button
-            className="btn btn-sm"
-            onClick={() => setDock((d) => (d?.kind === "bots" ? null : { kind: "bots", botId: null }))}
-            aria-pressed={dock?.kind === "bots"}
-            data-tip="Bots take a task rather than a conversation: they use tools and stop for you on anything guarded."
-            style={dock?.kind === "bots" ? { borderColor: "rgba(var(--accent-rgb),.4)", color: "var(--violet)" } : undefined}
-          >
-            <Icon.Play size={12} />
-            <span className="hidden lg:inline">Bots</span>
-            {bots.pending.length > 0 ? (
-              <span className="mono rounded px-1" style={{ fontSize: 10, background: "rgba(var(--amber-rgb),.16)", color: "var(--amber)" }}>
-                {bots.pending.length}
-              </span>
-            ) : (
-              bots.runs.some((r) => r.status === "running") && <span className="dot" style={{ background: "var(--amber)" }} />
-            )}
-          </button>
-          <CopyButton label="Invite" />
-          <button
-            className="btn btn-sm"
-            onClick={() => setByokOpen(true)}
-            data-tip={resolved ? (resolved.demo ? `${LOCKED_KIRA_LABEL} — locked for this demo.` : `Using ${resolved.providerLabel}.`) : "Add a key to chat. Dry runs work without one."}
-            style={resolved && !resolved.demo ? undefined : resolved?.demo ? undefined : { color: "var(--amber)", borderColor: "rgba(var(--amber-rgb),.4)", background: "rgba(var(--amber-rgb),.08)" }}
-          >
-            <Icon.Key size={12.5} />
-            <span className="hidden md:inline">{resolved ? resolved.providerLabel : "Add key"}</span>
-          </button>
-          <button
-            className="flex items-center gap-1.5 rounded-[7px] px-1.5 py-1 transition-colors hover:bg-[rgba(var(--ink-rgb),0.05)]"
-            onClick={() => {
-              const name = window.prompt("Your display name", me.name)?.trim();
-              if (name) {
-                const next = { ...me, name };
-                setMe(next);
-                saveIdentity(next);
-              }
-            }}
-            data-tip="Change the name other people in the room see on you"
-          >
-            <span
-              className="flex h-6 w-6 items-center justify-center rounded-full text-[9.5px] font-bold"
-              style={{ background: tone(me.accent).base, color: "var(--on-accent)" }}
-            >
-              {initials(me.name)}
-            </span>
-            <span className="hidden text-[12px] font-medium 2xl:inline" style={{ color: "var(--text-dim)" }}>
-              {me.name}
-            </span>
-          </button>
-        </div>
-      </header>
+          </div>
+        </header>
       )}
+
+      {showRoster && (
+        <aside
+          className="panel a-slide-l absolute left-3 z-20 flex w-[300px] flex-col overflow-hidden rounded-2xl"
+          style={{ top: 70, bottom: panelBottom }}
+        >
+          <Roster
+            groups={visibleGroups}
+            agents={activityList}
+            peers={peers}
+            meId={me.id}
+            me={me}
+            reviewCount={memoryStats.review}
+            recent={recent}
+            focusedGroupId={focusedGroup?.id ?? null}
+            onOpenGroup={openGroup}
+            onOpenBot={openBot}
+            onOpenPeer={openPeer}
+            onNewTeam={() => setGroupModal({ open: true, editing: null })}
+            onNewBot={() => {
+              setDock({ kind: "bots", botId: null });
+              setBotCreateNonce((n) => n + 1);
+            }}
+            onOpenReview={() => openMemory("review")}
+            onFeed={onFeed}
+            onCollapse={() => setListOpen(false)}
+            onEditSelf={() => setLookOpen(true)}
+          />
+        </aside>
+      )}
+
       {memory.open && (
-        <aside className="panel a-slide-l absolute bottom-3 left-3 top-[70px] z-20 flex w-[360px] flex-col overflow-hidden rounded-2xl">
+        <aside
+          className="panel a-slide-l absolute left-3 z-20 flex w-[360px] flex-col overflow-hidden rounded-2xl"
+          style={{ top: 70, bottom: panelBottom }}
+        >
           <MemoryRail
             key={memory.nonce}
             api={api}
@@ -420,9 +466,11 @@ export default function RoomShell({ slug }: { slug: string }) {
         </aside>
       )}
 
-      {/* Right: the group you walked into, or the teammate you clicked. */}
       {dock && (
-        <aside className="panel a-slide absolute bottom-3 right-3 top-[70px] z-20 flex w-[430px] flex-col overflow-hidden rounded-2xl">
+        <aside
+          className="panel a-slide absolute right-3 z-20 flex w-[430px] flex-col overflow-hidden rounded-2xl"
+          style={{ top: 70, bottom: panelBottom }}
+        >
           {dock.kind === "bots" ? (
             <BotsPanel
               key={dock.botId ?? "roster"}
@@ -433,10 +481,11 @@ export default function RoomShell({ slug }: { slug: string }) {
               httpEnabled={HTTP_ENABLED()}
               sandboxEnabled={SANDBOX_ENABLED()}
               initialBotId={dock.botId}
+              createNonce={botCreateNonce}
               onClose={() => setDock(null)}
               onOpenByok={() => setByokOpen(true)}
             />
-          ) : focusedGroup ? (
+          ) : dock.kind === "office" || focusedGroup ? (
             <ChatPanel
               group={focusedGroup}
               api={api}
@@ -446,7 +495,7 @@ export default function RoomShell({ slug }: { slug: string }) {
               activeThreadId={activeThreadId}
               setActiveThreadId={setActiveThreadId}
               onOpenByok={() => setByokOpen(true)}
-              onEditGroup={() => setGroupModal({ open: true, editing: focusedGroup })}
+              onEditGroup={() => focusedGroup && setGroupModal({ open: true, editing: focusedGroup })}
               onClose={() => {
                 setDock(null);
                 setActiveThreadId(null);
@@ -459,6 +508,8 @@ export default function RoomShell({ slug }: { slug: string }) {
                 const g = api.groups.find((x) => x.id === gid);
                 if (g) openGroup(g, tid);
               }}
+              seedAsk={seedAsk}
+              onSeedConsumed={() => setSeedAsk(null)}
             />
           ) : focusedPeer ? (
             <PeerCard
@@ -479,32 +530,23 @@ export default function RoomShell({ slug }: { slug: string }) {
         </aside>
       )}
 
-      {!capture && !memory.open && api.status === "ready" && <ActivityFeed api={api} onAction={onFeed} />}
-
-      {/* Movement and "use this" hint. */}
-      {!capture && (
-      <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-        <div className="panel pointer-events-auto a-rise flex items-center gap-2 rounded-full py-1.5 pl-2.5 pr-3">
-          {nearLabel ? (
-            <>
-              <Key>E</Key>
-              <span className="text-[12px]" style={{ color: "var(--text-dim)" }}>
-                open <strong style={{ color: "var(--text)" }}>{nearLabel}</strong>
-              </span>
-            </>
-          ) : (
-            <>
-              <Key>W</Key>
-              <Key>A</Key>
-              <Key>S</Key>
-              <Key>D</Key>
-              <span className="text-[12px]" style={{ color: "var(--text-faint)" }} data-tip="WASD is screen-relative: W walks up the screen. Click any labelled thing, or the floor.">
-                or click the floor to walk · click anything labelled
-              </span>
-            </>
-          )}
+      {showAsk && (
+        <div
+          className="pointer-events-none absolute z-20"
+          style={{
+            left: leftInset + 16,
+            right: rightInset + 16,
+            bottom: 12,
+          }}
+        >
+          <AskBar
+            groups={visibleGroups}
+            nearLabel={nearLabel}
+            hasKey={!!resolved}
+            onAsk={ask}
+            onNeedKey={() => setByokOpen(true)}
+          />
         </div>
-      </div>
       )}
 
       {api.status === "loading" && <Booting overlay />}
@@ -555,6 +597,17 @@ export default function RoomShell({ slug }: { slug: string }) {
           }
         />
       )}
+      {lookOpen && (
+        <CharacterModal
+          me={me}
+          onSave={(next) => {
+            setMe(next);
+            saveIdentity(next);
+          }}
+          onClose={() => setLookOpen(false)}
+        />
+      )}
+      {inviteOpen && <InviteModal huddle={inviteOpen === "huddle"} onClose={() => setInviteOpen(false)} />}
       {storyOpen && (
         <HowItWorks
           company={api.room?.name ?? "this company"}
@@ -580,31 +633,123 @@ export default function RoomShell({ slug }: { slug: string }) {
 
 /* ── Small pieces ─────────────────────────────────────────────────────── */
 
-function Key({ children }: { children: React.ReactNode }) {
+function DetailsMenu({
+  reviewCount,
+  botsPending,
+  botsRunning,
+  tracesRunning,
+  keyLabel,
+  hasKey,
+  isDemo,
+  me,
+  onHow,
+  onMemory,
+  onExtract,
+  onInspector,
+  onBots,
+  onByok,
+  onRenameCompany,
+  onRenameSelf,
+  onClose,
+}: {
+  reviewCount: number;
+  botsPending: number;
+  botsRunning: boolean;
+  tracesRunning: boolean;
+  keyLabel: string;
+  hasKey: boolean;
+  isDemo: boolean;
+  me: Identity;
+  onHow: () => void;
+  onMemory: () => void;
+  onExtract: () => void;
+  onInspector: () => void;
+  onBots: () => void;
+  onByok: () => void;
+  onRenameCompany: () => void;
+  onRenameSelf: () => void;
+  onClose: () => void;
+}) {
+  const root = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) onClose();
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("pointerdown", down);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", down);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [onClose]);
+
   return (
-    <kbd
-      className="flex h-5 min-w-[20px] items-center justify-center rounded px-1 text-[10px] font-bold"
-      style={{
-        background: "var(--panel-solid)",
-        border: "1px solid var(--line-strong)",
-        borderBottomWidth: 2,
-        color: "var(--text-dim)",
-        fontFamily: "var(--face-display)",
-      }}
-    >
-      {children}
-    </kbd>
+    <div ref={root} className="chrome-menu a-pop absolute right-0 top-[calc(100%+8px)] w-[268px]" role="menu">
+      <button role="menuitem" onClick={onHow}>
+        <Icon.Help size={15} />
+        How it works
+      </button>
+      <button role="menuitem" onClick={onMemory}>
+        <Icon.Book size={15} />
+        <span className="flex-1">Team knowledge</span>
+        {reviewCount > 0 && (
+          <span className="tnum rounded-full px-1.5 text-[11px] font-extrabold" style={{ background: "#f2a627", color: "#1c1405" }}>
+            {reviewCount}
+          </span>
+        )}
+      </button>
+      <button role="menuitem" onClick={onExtract}>
+        <Icon.Upload size={15} />
+        Extract a document
+      </button>
+      <button role="menuitem" onClick={onInspector}>
+        <Icon.Pulse size={15} />
+        <span className="flex-1">Inspector</span>
+        {tracesRunning && <span className="dot" style={{ background: "var(--amber)" }} />}
+      </button>
+      <button role="menuitem" onClick={onBots}>
+        <Icon.Chip size={15} />
+        <span className="flex-1">Task agents</span>
+        {botsPending > 0 ? (
+          <span className="tnum rounded-full px-1.5 text-[11px] font-extrabold" style={{ background: "#f2a627", color: "#1c1405" }}>
+            {botsPending}
+          </span>
+        ) : (
+          botsRunning && <span className="dot" style={{ background: "var(--amber)" }} />
+        )}
+      </button>
+      <div className="sep" />
+      <button role="menuitem" onClick={onByok}>
+        <Icon.Key size={15} />
+        <span className="flex-1">{hasKey ? keyLabel : "Add a key to chat"}</span>
+      </button>
+      <button role="menuitem" onClick={onRenameCompany}>
+        <Icon.Edit size={15} />
+        Rename company
+      </button>
+      <button role="menuitem" onClick={onRenameSelf}>
+        <PersonFace name={me.name} accent={me.accent} look={me.look} size={22} />
+        <span className="min-w-0 flex-1 truncate text-left">Change look · {me.name}</span>
+      </button>
+      {isDemo && (
+        <p className="px-2.5 pb-1.5 pt-1 text-[11px] leading-snug" style={{ color: "var(--text-faint)" }}>
+          {DEMO_DISCLAIMER}
+        </p>
+      )}
+    </div>
   );
 }
 
-/** A tiny isometric desk block: the HQ in one glyph. */
 export { Logo } from "./Logo";
 
 function Booting({ overlay = false }: { overlay?: boolean }) {
   return (
     <div
       className={`${overlay ? "absolute" : "fixed"} inset-0 z-30 flex items-center justify-center`}
-      style={{ background: overlay ? "rgba(242,236,224,.86)" : "var(--bg)" }}
+      style={{ background: overlay ? "rgba(235,234,230,.86)" : "var(--studio)" }}
     >
       <div className="a-fade flex flex-col items-center gap-3">
         <Logo size={40} />
@@ -621,7 +766,7 @@ function Booting({ overlay = false }: { overlay?: boolean }) {
 
 function Fatal({ title, body }: { title: string; body: string }) {
   return (
-    <div className="fixed inset-0 flex items-center justify-center p-8" style={{ background: "var(--bg)" }}>
+    <div className="fixed inset-0 flex items-center justify-center p-8" style={{ background: "var(--studio)" }}>
       <div className="panel a-pop max-w-[440px] rounded-2xl p-6">
         <div className="mb-3 flex items-center gap-2.5">
           <Logo size={28} />

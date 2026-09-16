@@ -1,10 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { RoomApi } from "@/lib/useRoom";
 import type { TraceRetrieval } from "@/lib/traces";
 import { tone } from "@/lib/palette";
-import { Icon } from "./ui";
 
 export type FeedAction =
   | { kind: "group"; groupId: string; threadId?: string }
@@ -12,7 +11,7 @@ export type FeedAction =
   | { kind: "trace"; traceId: string }
   | { kind: "review" };
 
-interface Entry {
+export interface FeedEntry {
   id: string;
   at: number;
   who: string;
@@ -21,12 +20,10 @@ interface Entry {
   action?: FeedAction;
 }
 
-/** A running account of the room, built only from records that exist. */
-export default function ActivityFeed({ api, onAction }: { api: RoomApi; onAction: (a: FeedAction) => void }) {
-  const [open, setOpen] = useState(false);
-
-  const entries = useMemo(() => {
-    const out: Entry[] = [];
+/** A running account of the office in plain words, built only from records that exist. */
+export function useRecent(api: RoomApi, limit = 40): FeedEntry[] {
+  return useMemo(() => {
+    const out: FeedEntry[] = [];
     const threadById = new Map(api.threads.map((t) => [t.id, t]));
     const groupById = new Map(api.groups.map((g) => [g.id, g]));
     const decisionById = new Map(api.decisions.map((d) => [d.id, d]));
@@ -34,17 +31,17 @@ export default function ActivityFeed({ api, onAction }: { api: RoomApi; onAction
     for (const m of api.messages) {
       const th = threadById.get(m.thread_id);
       const g = th?.group_id ? groupById.get(th.group_id) : undefined;
-      const refs = [...new Set(m.content.match(/\bDEC-\d{4}\b/g) ?? [])];
+      const refs = new Set(m.content.match(/\bDEC-\d{4}\b/g) ?? []).size;
       out.push({
         id: `m:${m.id}`,
         at: +new Date(m.created_at),
-        who: m.role === "assistant" ? m.agent_name ?? "Agent" : m.author_name,
+        who: m.role === "assistant" ? m.agent_name ?? "An agent" : m.author_name,
         text:
           m.role === "assistant"
-            ? refs.length
-              ? `answered, citing ${refs.join(", ")}`
-              : "answered without citing a decision"
-            : `asked ${g?.name ?? "a group"}: “${clip(m.content, 56)}”`,
+            ? refs
+              ? `answered, backed by ${refs} team decision${refs === 1 ? "" : "s"}`
+              : "answered"
+            : `asked ${g?.name ?? "a team"} “${clip(m.content, 64)}”`,
         accent: g?.accent,
         action: g ? { kind: "group", groupId: g.id, threadId: m.thread_id } : undefined,
       });
@@ -58,7 +55,7 @@ export default function ActivityFeed({ api, onAction }: { api: RoomApi; onAction
           id: `t:${t.id}`,
           at: +new Date(t.created_at),
           who: t.actor,
-          text: `dry-ran “${clip(t.query ?? "", 40)}” · ${n ? `${n} decision${n === 1 ? "" : "s"} would be sent` : "no record matched"}`,
+          text: `previewed what ${t.agent_name ?? "an agent"} would read${n ? ` (${n} decision${n === 1 ? "" : "s"})` : ""}`,
           accent: t.group_id ? groupById.get(t.group_id)?.accent : undefined,
           action: { kind: "trace", traceId: t.id },
         });
@@ -66,8 +63,8 @@ export default function ActivityFeed({ api, onAction }: { api: RoomApi; onAction
         out.push({
           id: `t:${t.id}`,
           at: +new Date(t.finished_at ?? t.created_at),
-          who: t.agent_name ?? "Agent",
-          text: `could not answer: ${clip(t.error ?? "unknown error", 60)}`,
+          who: t.agent_name ?? "An agent",
+          text: "couldn’t finish an answer",
           action: { kind: "trace", traceId: t.id },
         });
       }
@@ -81,7 +78,7 @@ export default function ActivityFeed({ api, onAction }: { api: RoomApi; onAction
         id: `v:${v.id}`,
         at: +new Date(v.created_at),
         who: v.created_by,
-        text: `${confirmed ? "confirmed" : "rejected"} ${d.ref}: ${clip(d.title, 44)}`,
+        text: `${confirmed ? "approved" : "turned down"} “${clip(d.title, 48)}”`,
         action: { kind: "decision", ref: d.ref },
       });
     }
@@ -92,64 +89,43 @@ export default function ActivityFeed({ api, onAction }: { api: RoomApi; onAction
         id: `d:${d.id}`,
         at: +new Date(d.created_at),
         who: d.created_by,
-        text: `sent ${d.ref} to review: ${clip(d.title, 44)}`,
+        text: `found “${clip(d.title, 48)}” in a document, waiting to be checked`,
         action: { kind: "review" },
       });
     }
 
-    return out.sort((a, b) => b.at - a.at).slice(0, 40);
-  }, [api.messages, api.threads, api.groups, api.decisions, api.traces, api.versions]);
+    return out.sort((a, b) => b.at - a.at).slice(0, limit);
+  }, [api.messages, api.threads, api.groups, api.decisions, api.traces, api.versions, limit]);
+}
 
-  const visible = open ? entries : entries.slice(0, 2);
-
+export function RecentList({ entries, onAction }: { entries: FeedEntry[]; onAction: (a: FeedAction) => void }) {
+  if (!entries.length) {
+    return (
+      <p className="px-1 py-2 text-[12.5px] leading-snug" style={{ color: "var(--text-faint)" }}>
+        Quiet so far. Ask an agent something and it shows up here.
+      </p>
+    );
+  }
   return (
-    <div className="pointer-events-none absolute bottom-4 left-4 z-10 flex w-[372px] max-w-[calc(100vw-32px)] flex-col items-start gap-1.5">
-      {entries.length === 0 ? (
-        <div className="paper-card pointer-events-auto a-feed rounded-lg px-3 py-2 text-[12px]" style={{ color: "var(--text-dim)" }}>
-          Quiet so far. Ask an agent something and it will show up here.
-        </div>
-      ) : (
-        <ul className={`pointer-events-auto flex w-full flex-col gap-1.5 ${open ? "scroll max-h-[46vh] pr-1" : ""}`}>
-          {[...visible].reverse().map((e) => (
-            <li key={e.id} className="a-feed">
-              <button
-                className="paper-card flex w-full items-baseline gap-2 rounded-lg px-3 py-2 text-left transition-transform hover:-translate-y-px"
-                onClick={() => e.action && onAction(e.action)}
-                disabled={!e.action}
-                style={{ cursor: e.action ? "pointer" : "default" }}
-              >
-                <span className="mono shrink-0 tabular-nums" style={{ fontSize: 10.5, color: "var(--text-faint)" }}>
-                  {clock(e.at)}
-                </span>
-                <span className="min-w-0 text-[12.5px] leading-snug" style={{ color: "var(--text-dim)" }}>
-                  <strong style={{ color: e.accent ? tone(e.accent).ink : "var(--text)", fontWeight: 650 }}>{e.who}</strong>{" "}
-                  {e.text}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <button
-        className="pointer-events-auto flex items-center gap-2 rounded-lg px-3 py-1.5"
-        style={{ background: "#26221c", color: "#fbf6ea", boxShadow: "0 10px 20px -12px rgba(38,34,28,.7)" }}
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        data-tip="A live account of questions, dry runs, confirms and extracts in this room"
-      >
-        <span className="text-[11px] font-semibold" style={{ letterSpacing: ".04em" }}>
-          Activity
-        </span>
-        <span className="text-[11px]" style={{ opacity: 0.6 }}>
-          live
-        </span>
-        <span className="mono rounded px-1.5" style={{ fontSize: 10.5, background: "rgba(255,255,255,.12)" }}>
-          {entries.length}
-        </span>
-        <Icon.Chevron size={11} className={open ? "rotate-90" : "-rotate-90"} />
-      </button>
-    </div>
+    <ul className="flex flex-col">
+      {entries.map((e) => (
+        <li key={e.id} className="a-feed">
+          <button
+            className="flex w-full items-baseline gap-2.5 rounded-[10px] px-2 py-1.5 text-left transition-colors hover:bg-[rgba(var(--ink-rgb),0.045)] disabled:hover:bg-transparent"
+            onClick={() => e.action && onAction(e.action)}
+            disabled={!e.action}
+            style={{ cursor: e.action ? "pointer" : "default" }}
+          >
+            <span className="tnum w-9 shrink-0 text-[11px] font-medium" style={{ color: "var(--text-faint)" }}>
+              {clock(e.at)}
+            </span>
+            <span className="min-w-0 text-[12.5px] leading-snug" style={{ color: "var(--text-dim)" }}>
+              <strong style={{ color: e.accent ? tone(e.accent).ink : "var(--text)", fontWeight: 650 }}>{e.who}</strong> {e.text}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -158,7 +134,7 @@ function clip(s: string, n: number) {
   return t.length > n ? `${t.slice(0, n)}…` : t;
 }
 
-function clock(ms: number) {
+export function clock(ms: number) {
   const d = new Date(ms);
   const sameDay = new Date().toDateString() === d.toDateString();
   return sameDay

@@ -12,13 +12,14 @@ export interface AccentTone {
   label: string;
 }
 
-// Muted, earthy team colours: dyed fabric and painted doors rather than neon.
+// Vinyl team colours: saturated enough to read at figure size on a grey
+// studio sweep, soft enough to sit next to each other on one plinth.
 export const ACCENTS: Record<Accent, AccentTone> = {
-  violet: { base: "#6e62a8", hi: "#8f84c2", ink: "#4d4388", glow: "rgba(110,98,168,", label: "Heather" },
-  amber:  { base: "#c0862f", hi: "#d7a454", ink: "#8a5d17", glow: "rgba(192,134,47,",  label: "Mustard" },
-  teal:   { base: "#3d8a82", hi: "#5eaaa1", ink: "#2a655f", glow: "rgba(61,138,130,",  label: "Teal"    },
-  rose:   { base: "#b06278", hi: "#c9849a", ink: "#843f55", glow: "rgba(176,98,120,",  label: "Clay"    },
-  green:  { base: "#4e8a59", hi: "#6fa878", ink: "#35663f", glow: "rgba(78,138,89,",   label: "Moss"    },
+  violet: { base: "#7076ef", hi: "#9ca0f6", ink: "#4046c4", glow: "rgba(112,118,239,", label: "Periwinkle" },
+  amber:  { base: "#f0ae35", hi: "#f7cb70", ink: "#8f5d00", glow: "rgba(240,174,53,",  label: "Marigold" },
+  teal:   { base: "#35b89c", hi: "#6fd3bd", ink: "#16735f", glow: "rgba(53,184,156,",  label: "Mint" },
+  rose:   { base: "#fb7a62", hi: "#fea08e", ink: "#b93b26", glow: "rgba(251,122,98,",  label: "Coral" },
+  green:  { base: "#62b85a", hi: "#90d288", ink: "#357a2e", glow: "rgba(98,184,90,",   label: "Leaf" },
 };
 
 export const ACCENT_KEYS = Object.keys(ACCENTS) as Accent[];

@@ -129,6 +129,11 @@ export const Icon = {
       <path d="M5.3 6.2 3.5 13.5v4.3A1.7 1.7 0 0 0 5.2 19.5h13.6a1.7 1.7 0 0 0 1.7-1.7v-4.3l-1.8-7.3a1.7 1.7 0 0 0-1.6-1.2H6.9a1.7 1.7 0 0 0-1.6 1.2Z" />
     </svg>
   ),
+  Paperclip: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <path d="M8.5 12.5 15 6a3.2 3.2 0 0 1 4.5 4.5l-8.2 8.2a4.6 4.6 0 0 1-6.5-6.5l7.8-7.8" />
+    </svg>
+  ),
   Upload: ({ size, className }: IconProps) => (
     <svg {...base(size)} className={className}>
       <path d="M12 16.5V7.5M12 7.5 8.5 11M12 7.5 15.5 11" />
@@ -155,6 +160,59 @@ export const Icon = {
     <svg {...base(size)} className={className}>
       <path d="M4.5 10a10.5 10.5 0 0 1 15 0M7.8 13.4a6 6 0 0 1 8.4 0" />
       <circle cx="12" cy="17.5" r="1.2" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  More: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <circle cx="5.5" cy="12" r="1.3" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.3" fill="currentColor" />
+      <circle cx="18.5" cy="12" r="1.3" fill="currentColor" />
+    </svg>
+  ),
+  Share: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <path d="M12 14.5V3.8M12 3.8 8 7.8M12 3.8l4 4" />
+      <path d="M8.5 10.5H7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-1.5" />
+    </svg>
+  ),
+  ArrowUp: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className} strokeWidth={2.2}>
+      <path d="M12 19V5.5M6 11.2l6-6 6 6" />
+    </svg>
+  ),
+  ChevronDown: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  ),
+  Sidebar: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+      <path d="M9.5 4.5v15" />
+    </svg>
+  ),
+  Book: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <path d="M5 5.5A2 2 0 0 1 7 3.5h11.5v14H7a2 2 0 0 0-2 2v-14Z" />
+      <path d="M5 19.5a2 2 0 0 0 2 2h11.5v-4M9 8h6" />
+    </svg>
+  ),
+  Chip: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <rect x="6.5" y="6.5" width="11" height="11" rx="2.5" />
+      <path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3" />
+    </svg>
+  ),
+  User: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <circle cx="12" cy="8.5" r="3.8" />
+      <path d="M4.8 20a7.2 7.2 0 0 1 14.4 0" />
+    </svg>
+  ),
+  Edit: ({ size, className }: IconProps) => (
+    <svg {...base(size)} className={className}>
+      <path d="M4.5 16.8V19.5H7.2L17.6 9.1 14.9 6.4 4.5 16.8Z" />
+      <path d="m13.4 4.9 2.7 2.7" />
     </svg>
   ),
   Help: ({ size, className }: IconProps) => (
@@ -202,7 +260,7 @@ export function Modal({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
       <div
         className="absolute inset-0 a-fade"
-        style={{ background: "rgba(38,34,28,.3)", backdropFilter: "blur(6px)" }}
+        style={{ background: "rgba(30,30,40,.22)", backdropFilter: "blur(8px) saturate(1.2)", WebkitBackdropFilter: "blur(8px) saturate(1.2)" }}
         onClick={onClose}
       />
       <div
@@ -212,20 +270,20 @@ export function Modal({
         className="panel a-pop relative flex max-h-[86vh] w-full flex-col overflow-hidden"
         style={{ maxWidth: width, borderRadius: "var(--radius-lg)", boxShadow: "var(--shadow-pop)" }}
       >
-        <header className="flex items-start gap-3 border-b px-5 py-4" style={{ borderColor: "var(--line)" }}>
+        <header className="flex items-start gap-3 px-6 pb-3 pt-5">
           <div className="min-w-0 flex-1">
-            <h2 className="h-title">{title}</h2>
-            {subtitle && <p className="h-sub mt-1">{subtitle}</p>}
+            <h2 className="sign" style={{ fontSize: 21, lineHeight: 1.15, letterSpacing: "-0.02em" }}>{title}</h2>
+            {subtitle && <p className="h-sub mt-1.5 max-w-[56ch]">{subtitle}</p>}
           </div>
           <button className="btn btn-icon btn-ghost" onClick={onClose} aria-label="Close">
             <Icon.Close size={15} />
           </button>
         </header>
-        <div className="scroll flex-1 px-5 py-4">{children}</div>
+        <div className="scroll flex-1 px-6 pb-5 pt-2">{children}</div>
         {footer && (
           <footer
-            className="flex items-center justify-end gap-2 border-t px-5 py-3.5"
-            style={{ borderColor: "var(--line)", background: "rgba(var(--ink-rgb),.035)" }}
+            className="flex items-center justify-end gap-2 px-6 py-4"
+            style={{ boxShadow: "inset 0 1px 0 var(--line-soft)" }}
           >
             {footer}
           </footer>
@@ -278,16 +336,16 @@ export function Empty({
   return (
     <div className="a-rise flex flex-col items-center px-5 py-9 text-center">
       <div
-        className="mb-3.5 flex h-11 w-11 items-center justify-center rounded-full"
+        className="mb-3.5 flex h-12 w-12 items-center justify-center rounded-full"
         style={{
-          color: "var(--text-faint)",
-          background: "rgba(var(--ink-rgb),.035)",
-          border: "1px solid var(--line)",
+          color: "var(--violet)",
+          background: "#fff",
+          boxShadow: "var(--shadow-card)",
         }}
       >
         {icon}
       </div>
-      <p className="h-title mb-1.5" style={{ fontSize: 13.5 }}>
+      <p className="sign mb-1.5" style={{ fontSize: 16 }}>
         {title}
       </p>
       <p className="h-sub max-w-[30ch]" style={{ fontSize: 12.5, color: "var(--text-faint)" }}>
@@ -315,8 +373,8 @@ export function SectionHead({
         <span className="label">{title}</span>
         {count !== undefined && count > 0 && (
           <span
-            className="mono rounded px-1.25 tabular-nums"
-            style={{ color: "var(--text-faint)", fontSize: 10.5 }}
+            className="tnum rounded-full px-1.5"
+            style={{ color: "var(--text-faint)", fontSize: 11, fontWeight: 600, background: "rgba(var(--ink-rgb),.05)" }}
           >
             {count}
           </span>
@@ -329,8 +387,17 @@ export function SectionHead({
 
 /* ── Copy-to-clipboard button ─────────────────────────────────────────── */
 
-export function CopyButton({ value, label = "Copy link" }: { value?: string; label?: string }) {
+export function CopyButton({
+  value,
+  label = "Copy link",
+  icon = "link",
+}: {
+  value?: string;
+  label?: string;
+  icon?: "link" | "share";
+}) {
   const [done, setDone] = useCopyState();
+  const Mark = icon === "share" ? Icon.Share : Icon.Link;
   return (
     <button
       className="btn btn-sm"
@@ -359,8 +426,8 @@ export function CopyButton({ value, label = "Copy link" }: { value?: string; lab
         }
       }}
     >
-      {done ? <Icon.Check size={12.5} /> : <Icon.Link size={12.5} />}
-      <span className="hidden lg:inline">{done ? "Copied" : label}</span>
+      {done ? <Icon.Check size={12.5} /> : <Mark size={12.5} />}
+      <span className="hidden sm:inline">{done ? "Copied" : label}</span>
     </button>
   );
 }

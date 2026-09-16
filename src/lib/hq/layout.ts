@@ -67,6 +67,12 @@ export const MAX_SEATS = 3;
 export const LAMP_Z = 2.45;
 export const TAG_Z = 3.02;
 
+/** The plinth the diorama stands on: a margin around the floor and a depth below it. */
+export const PLINTH = { m: 0.5, depth: 1.0 };
+
+/** The name plate on the plinth's front-left face, in tiles along x and height below the floor. */
+export const PLATE = { x: 0.7, w: 5.6, z1: -0.2, z2: -0.8 };
+
 export const PLATFORM = { x: 0.2, y: 0.2, w: 7.7, d: 3.5, h: 0.32 };
 export const STEPS = { x: 3.3, y: 3.7, w: 1.4, d: 0.42, h: 0.16 };
 
@@ -88,7 +94,7 @@ export const ZONES: Record<ZoneId, Zone> = {
   board: { id: "board", anchor: { x: 13.6, y: 0, z: 2.95 }, spot: { x: 13.4, y: 4.3 } },
   reception: { id: "reception", anchor: { x: 14.1, y: 10.7, z: 1.65 }, spot: { x: 13.9, y: 11.5 } },
   lounge: { id: "lounge", anchor: { x: 13.4, y: 2.6, z: 1.2 }, spot: { x: 13.4, y: 3.6 } },
-  sign: { id: "sign", anchor: { x: 1.5, y: 11.55, z: 2.85 }, spot: { x: 2.0, y: 10.6 } },
+  sign: { id: "sign", anchor: { x: 3.4, y: 12.4, z: -0.2 }, spot: { x: 3.4, y: 11.4 } },
 };
 
 export const LIBRARY = {
@@ -118,6 +124,8 @@ export const SIGN = { x: 0.35, y: 11.25, w: 2.3, d: 0.1, h: 1.45, lift: 0.35 };
 export const PLANTER = { x: 0.22, y: 4.3, w: 0.75, d: 3.2 };
 
 export const PLANTS: { x: number; y: number; s: number }[] = [
+  { x: 0.9, y: 11.1, s: 1.15 },
+  { x: 1.9, y: 11.45, s: 0.8 },
   { x: 15.55, y: 4.1, s: 1.05 },
   { x: 11.2, y: 7.9, s: 0.95 },
   { x: 6.3, y: 11.5, s: 0.9 },

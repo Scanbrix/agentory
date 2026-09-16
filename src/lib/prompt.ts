@@ -37,8 +37,9 @@ export function buildPrompt(opts: {
   decisions: Decision[];
   edges: DecisionEdge[];
   roomTalk?: RoomTalkHit[];
+  teams?: AgentGroup[];
 }): BuiltPrompt {
-  const { roomName, notes, group, agent, inherited, retrieval, decisions, edges, roomTalk } = opts;
+  const { roomName, notes, group, agent, inherited, retrieval, decisions, edges, roomTalk, teams } = opts;
   const sections: Omit<PromptSection, "approxTokens">[] = [];
 
   sections.push({
@@ -53,7 +54,11 @@ export function buildPrompt(opts: {
         ]
           .filter(Boolean)
           .join("\n")
-      : `You are a helpful teammate inside the shared workspace "${roomName}". Other humans can read this thread, so write for the room.`,
+      : [
+          `You are the office assistant at ${roomName}.`,
+          "Anyone in the room can read this thread, so write for the team, not just the asker.",
+          "You know pinned company notes and the decisions in force. You are not a specialist sitting at a table — if a named team of agents would do this better, say so plainly.",
+        ].join("\n"),
   });
 
   if (notes.length) {
@@ -67,6 +72,21 @@ export function buildPrompt(opts: {
           .slice()
           .reverse()
           .map((n, i) => `${i + 1}. ${n.body.trim()}`),
+      ].join("\n"),
+    });
+  }
+
+  if (!group && teams?.length) {
+    sections.push({
+      key: "teams",
+      label: "Teams in the office",
+      origin: "room",
+      body: [
+        "Specialist teams sitting in this office. Hand work to them when the question is theirs:",
+        ...teams.map((t) => {
+          const people = (t.agents ?? []).map((a) => `${a.name} (${a.role})`).join("; ");
+          return `- ${t.name}${people ? `: ${people}` : ""}`;
+        }),
       ].join("\n"),
     });
   }

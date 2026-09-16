@@ -19,6 +19,8 @@ const TRANSCRIPT_EXT = /\.(vtt|srt)$/i;
 const HTML_EXT = /\.(html|htm)$/i;
 const EML_EXT = /\.eml$/i;
 
+export const ACCEPT = ".pdf,.docx,.doc,.txt,.md,.markdown,.html,.htm,.csv,.json,.eml,.vtt,.srt";
+
 export function isSupportedFileName(name: string): boolean {
   return (
     TEXT_EXT.test(name) ||
