@@ -2,10 +2,10 @@ import { after } from "next/server";
 import { createOpenAI } from "@ai-sdk/openai";
 import { streamText } from "ai";
 import { ERR_SENTINEL, type ChatRequest } from "@/lib/wire";
-import { describe, friendly } from "@/lib/errors";
+import { describe, friendly, isExhausted } from "@/lib/errors";
 import { serverSupabase } from "@/lib/supabase-server";
 import { hostOfUrl } from "@/lib/traces";
-import { resolveProviderKey } from "@/lib/llmServer";
+import { resolveProviderChain, switchNote, type ProviderCandidate } from "@/lib/llmServer";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -27,9 +27,9 @@ export async function POST(req: Request) {
   }
 
   const { key, system, messages, agentName, persist } = body;
-  const providerKey = resolveProviderKey(key);
+  const chain = resolveProviderChain(key);
 
-  if (!providerKey) {
+  if (chain.length === 0) {
     return Response.json(
       { error: "No endpoint configured. Add a key under BYOK to start chatting." },
       { status: 400 },
@@ -40,12 +40,11 @@ export async function POST(req: Request) {
   }
 
   const sb = persist ? serverSupabase() : null;
-  const startedAt = Date.now();
-  let firstTokenAt: number | null = null;
-  let streamError: unknown = null;
 
   if (sb && persist) {
-    // Teammates see the turn as "running" in the inspector straight away.
+    // Teammates see the turn as "running" in the inspector straight away, so
+    // the trace is opened against the provider we are about to try. If that
+    // one turns out to be dry, `after()` corrects the row to whoever served it.
     const { error } = await sb.from("gather_traces").insert({
       id: persist.traceId,
       room_id: persist.roomId,
@@ -56,8 +55,8 @@ export async function POST(req: Request) {
       status: "running",
       actor: persist.actor,
       agent_name: persist.agentName,
-      model: providerKey.model,
-      provider_host: hostOfUrl(providerKey.baseUrl),
+      model: chain[0]!.model,
+      provider_host: hostOfUrl(chain[0]!.baseUrl),
       query: persist.query,
       retrieval: persist.retrieval ?? {},
       sections: persist.sections ?? [],
@@ -68,29 +67,81 @@ export async function POST(req: Request) {
     if (error) console.error("[chat] could not open trace: %s", error.message);
   }
 
-  // `.chat()` pins the OpenAI-compatible /chat/completions path. The bare
-  // provider callable targets the Responses API, which Kira and most
-  // self-hosted endpoints do not implement.
-  const provider = createOpenAI({
-    baseURL: providerKey.baseUrl,
-    apiKey: providerKey.apiKey,
-    headers: { "HTTP-Referer": "https://agentory.local", "X-Title": "Agentory" },
-  });
+  /**
+   * Failover has to be decided before a single byte reaches the browser: once
+   * the response has been flushed there is no taking it back. So each provider
+   * is asked for its first chunk, and only a provider that produces one gets
+   * to own the response.
+   */
+  interface Live {
+    candidate: ProviderCandidate;
+    result: ReturnType<typeof streamText>;
+    iterator: AsyncIterator<string>;
+    first: IteratorResult<string>;
+    state: { error: unknown; firstTokenAt: number | null; startedAt: number };
+  }
 
-  const result = streamText({
-    model: provider.chat(providerKey.model),
-    system,
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
-    maxOutputTokens: 1800,
-    onChunk: ({ chunk }) => {
-      if (firstTokenAt === null && chunk.type === "text-delta") firstTokenAt = Date.now();
-    },
-    onError: ({ error }) => {
-      streamError = error;
-      // Log the shape of the failure, never the credential.
-      console.error("[byok] stream failed for agent=%s: %s", agentName ?? "-", describe(error));
-    },
-  });
+  let live: Live | null = null;
+  let switched: string | null = null;
+  let lastError: unknown = null;
+
+  for (let i = 0; i < chain.length; i++) {
+    const candidate = chain[i]!;
+    const state = { error: null as unknown, firstTokenAt: null as number | null, startedAt: Date.now() };
+
+    // `.chat()` pins the OpenAI-compatible /chat/completions path. The bare
+    // provider callable targets the Responses API, which Kira and most
+    // self-hosted endpoints do not implement.
+    const provider = createOpenAI({
+      baseURL: candidate.baseUrl,
+      apiKey: candidate.apiKey,
+      headers: { "HTTP-Referer": "https://agentory.local", "X-Title": "Agentory" },
+    });
+
+    const result = streamText({
+      model: provider.chat(candidate.model),
+      system,
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      maxOutputTokens: 1800,
+      onChunk: ({ chunk }) => {
+        if (state.firstTokenAt === null && chunk.type === "text-delta") state.firstTokenAt = Date.now();
+      },
+      onError: ({ error }) => {
+        state.error = error;
+        // Log the shape of the failure, never the credential.
+        console.error("[byok] %s stream failed for agent=%s: %s", candidate.label, agentName ?? "-", describe(error));
+      },
+    });
+
+    const iterator = result.textStream[Symbol.asyncIterator]();
+    let first: IteratorResult<string>;
+    try {
+      first = await iterator.next();
+    } catch (err) {
+      state.error = state.error ?? err;
+      first = { done: true, value: undefined };
+    }
+
+    // A provider that ended without a token, and said why, has not served us.
+    const servedNothing = Boolean(first.done) && state.error !== null;
+    if (servedNothing && i < chain.length - 1 && isExhausted(state.error)) {
+      lastError = state.error;
+      switched = switchNote(candidate, chain[i + 1]!, describe(state.error).slice(0, 80));
+      // Let the abandoned stream finish on its own rather than leaving a
+      // rejected promise nobody is holding.
+      void Promise.resolve(result.consumeStream()).catch(() => {});
+      continue;
+    }
+
+    live = { candidate, result, iterator, first, state };
+    break;
+  }
+
+  if (!live) {
+    return Response.json({ error: friendly(lastError) }, { status: 502 });
+  }
+  const { candidate, result, iterator, first, state } = live;
+  if (switched) console.warn("[byok] %s", switched);
 
   if (sb && persist) {
     after(async () => {
@@ -101,7 +152,7 @@ export async function POST(req: Request) {
         await result.consumeStream();
         text = (await result.text).trim();
       } catch (err) {
-        streamError = streamError ?? err;
+        state.error = state.error ?? err;
       }
 
       const finishedAt = Date.now();
@@ -114,7 +165,7 @@ export async function POST(req: Request) {
           content: text,
           author_name: persist.agentName,
           agent_name: persist.agentName,
-          model: providerKey.model,
+          model: candidate.model,
         });
         if (error) console.error("[chat] could not save reply: %s", error.message);
       }
@@ -122,10 +173,13 @@ export async function POST(req: Request) {
       const { error } = await sb
         .from("gather_traces")
         .update({
-          status: streamError && !text ? "error" : "ok",
-          error: streamError ? friendly(streamError) : null,
-          ttft_ms: firstTokenAt ? firstTokenAt - startedAt : null,
-          duration_ms: finishedAt - startedAt,
+          status: state.error && !text ? "error" : "ok",
+          error: state.error ? friendly(state.error) : null,
+          // Whoever actually served the turn is what the record should name.
+          model: candidate.model,
+          provider_host: hostOfUrl(candidate.baseUrl),
+          ttft_ms: state.firstTokenAt ? state.firstTokenAt - state.startedAt : null,
+          duration_ms: finishedAt - state.startedAt,
           output_chars: text.length,
           finished_at: new Date(finishedAt).toISOString(),
         })
@@ -138,10 +192,11 @@ export async function POST(req: Request) {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        for await (const delta of result.textStream) {
-          controller.enqueue(encoder.encode(delta));
+        if (!first.done && first.value) controller.enqueue(encoder.encode(first.value));
+        for (let next = await iterator.next(); !next.done; next = await iterator.next()) {
+          controller.enqueue(encoder.encode(next.value));
         }
-        if (streamError) controller.enqueue(encoder.encode(ERR_SENTINEL + friendly(streamError)));
+        if (state.error) controller.enqueue(encoder.encode(ERR_SENTINEL + friendly(state.error)));
       } catch (err) {
         controller.enqueue(encoder.encode(ERR_SENTINEL + friendly(err)));
       } finally {
@@ -155,6 +210,8 @@ export async function POST(req: Request) {
       "Content-Type": "text/plain; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Accel-Buffering": "no",
+      // So a caller (and the network tab) can see which router answered.
+      "X-Agentory-Provider": candidate.label,
     },
   });
 }

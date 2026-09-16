@@ -12,6 +12,7 @@ import {
   type Provider,
 } from "@/lib/byok";
 import { Field, Icon, Modal } from "./ui";
+import { LOCKED_KIRA_MODEL } from "@/lib/model";
 
 type TestState = { phase: "idle" | "running" | "ok" | "fail"; note?: string };
 
@@ -121,7 +122,7 @@ export default function ByokModal({
       }
     >
       <div className="flex gap-2">
-        {tab("kira", "Kira AI", "OpenAI-compatible, kira-3.5-flash")}
+        {tab("kira", "Kira AI", `OpenAI-compatible, ${LOCKED_KIRA_MODEL}`)}
         {tab("custom", "Custom endpoint", "Any OpenAI-compatible URL")}
       </div>
 
@@ -167,7 +168,7 @@ export default function ByokModal({
             </Field>
 
             <p className="rounded-lg px-3 py-2.5 text-[12px] leading-snug" style={{ background: "rgba(var(--ink-rgb),.04)", color: "var(--text-dim)" }}>
-              Kira chat in this demo is locked to kira-3.5-flash. Pick a different Kira model (or another provider) under Custom endpoint. Extraction does not use this key.
+              Kira chat in this demo is locked to {LOCKED_KIRA_MODEL}. Pick a different Kira model (or another provider) under Custom endpoint. Extraction does not use this key.
             </p>
 
             <div className="mono px-0.5" style={{ color: "var(--text-faint)" }}>
@@ -189,7 +190,7 @@ export default function ByokModal({
                 <input
                   className="input"
                   spellCheck={false}
-                  placeholder="kira-3.5-flash"
+                  placeholder={LOCKED_KIRA_MODEL}
                   value={draft.customModel}
                   onChange={(e) => set("customModel", e.target.value)}
                 />

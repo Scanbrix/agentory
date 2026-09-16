@@ -50,6 +50,10 @@ to live inside Agentory rooms. See [What came from Wecord](#what-came-from-wecor
 | Branches inherit their parent's messages only up to the fork point | Branch any message | `threads.test.ts`, inspector *Branches inherit* |
 | The public context API returns exactly what the in-room agent is given | — | inspector *Server and browser retrieve the same records* |
 | A reply is saved even if the tab closes mid-answer | Close the tab while an agent streams | inspector *Agent replies are saved by the server* |
+| A bot cannot change the room without a person | Give a bot `pin_note` and ask it to pin something | `botTools.test.ts` *what counts as guarded* |
+| A bot's fetch tool cannot be aimed at the server's own network | — | `botTools.test.ts` *the fetch tool's address guard* |
+| A visitor's spent key never falls back onto the deployment's credit | — | `llmRouting.test.ts` *which providers a request may use* |
+| A bot's sandbox survives an approval pause, and dies with the run | Approve a `shell` call and watch `sandbox_id` on the run | — |
 | Realtime sync and presence work | Open the room in two browsers | inspector *Broadcast round trip*, *Live database sync* |
 
 The inspector labels every check **logic** (pure code on the bundled fixture, the same
@@ -91,6 +95,139 @@ connection before the first byte: the full reply and an `ok` trace were still wr
 snapshot, buffering and replaying events. A write made while someone is loading the room is
 never lost.
 
+## Bots: agents that take a task, not a turn
+
+An agent group answers when it is spoken to. A **bot** is given a job. It plans, calls
+tools, and stops dead on anything that would change the room or leave the building until a
+person says yes. Create one at **Bots** in the top bar.
+
+```
+ task ──► plan ──► tool ──► tool ──► [guarded call] ──► ⏸ a person decides ──► tool runs ──► answer
+            └──────── every step is a row, written as it happens ────────┘
+```
+
+**A bot stands in the room.** Creating one puts a character on the floor in front of
+reception — a squarer silhouette than a person, with an antenna that blinks while it works —
+and everyone in the room watches it arrive, live, with its name over its head. Walk up and
+press **E**, or click it, to open its panel. Its lamp says what it is doing: green idle,
+amber running, amber breathing when it is stopped waiting for someone to approve a call.
+
+**A bot is also a chat you can point at work.** Each bot keeps one thread, and every run
+appends to it — the task as a message, the answer as a reply. So a bot's output lands in the
+room's transcript, the activity feed and the branch tree like anyone else's, and can be
+branched, quoted and cited. Bind a bot to a group and it inherits that group's memory and
+files its work there.
+
+**Tools.** The catalog is one list (`src/lib/bots/catalog.ts`), read by both the runner and
+the picker, so what a bot may do is never described in two places that can drift.
+
+| Tool | What it does | Guarded |
+|---|---|---|
+| `search_memory` | Hybrid search over decision memory — the same retrieval rules as chat: confirmed only, replaced records swapped for the one in force | |
+| `read_notes` | The room's pinned notes | |
+| `read_room` | Recent threads at other tables. Private groups are never returned: a bot has no owner identity | |
+| `clock` | Date and time, so a scheduled bot knows when it woke up | |
+| `propose_decision` | Files a decision **candidate**. Invisible to every agent, including the bot that filed it, until a person confirms it | |
+| `pin_note` | Adds a note injected into every agent prompt in the room | ● |
+| `post_message` | Speaks in a group's thread, where teammates read it | ● |
+| `shell` | Runs a command on the bot's own Linux box | ● |
+| `read_file` / `write_file` / `list_files` | The filesystem on that box | ● |
+| `http_fetch` | Reads a public https page. Off unless the deployment sets `NEXT_PUBLIC_BOT_HTTP_ENABLED=1` | ● |
+
+A guarded tool does not run when the model calls it. The call is written down, the run stops,
+and the panel shows the exact arguments with **Approve** / **Deny**. Approval is what executes
+the tool — server-side, outside the model loop — so what ran is exactly what a person read.
+A denial is handed back as a fact the bot has to work around. Set a bot to *run unattended*
+and guarded calls go through, still recorded step by step.
+
+**Runs are resumable, because there is no process to hold them.** When a run pauses, the whole
+model transcript is written to its row and the request ends; the approval, minutes or hours
+later, picks it up from there. The state a resume needs is the same state a teammate reads.
+
+**Three triggers.**
+
+- **You** — type a task and press Run. Uses your BYOK key.
+- **A routine** — `every 30m`, `every 2h`, `daily 09:00`. Fired by a scheduler calling
+  `/api/bots/cron` (`vercel.json` points a cron at it). The sweep refuses to run without
+  `CRON_SECRET`, moves each bot's clock on *before* firing so a slow run is never fired twice,
+  and closes out runs whose request died mid-flight.
+- **A webhook** — `POST /api/bots/<id>/webhook` with the bot's bearer token. Returns 202
+  immediately; the run happens in `after()` and is watched in the room like any other.
+
+Routines and webhooks have no browser behind them, so they need a server-side key
+(`DEMO_KIRA_KEY`). Without one the run is still opened and still says, on the record, that it
+could not reach a model.
+
+```bash
+curl -X POST http://localhost:3000/api/bots/<id>/webhook \
+  -H 'Authorization: Bearer <token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"task":"What did Pricing settle this week?"}'
+```
+
+**Bots are portable.** One Markdown file with frontmatter — copy one out of the editor, paste
+one in. An import that names a tool this build does not have drops it and says so rather than
+failing or inventing it.
+
+```markdown
+---
+name: Night Watch
+avatar: 🦉
+tools: [search_memory, read_room, propose_decision]
+autonomy: ask
+schedule: daily 09:00
+schedule_task: Summarise what changed in the room yesterday.
+---
+File a candidate for anything a person actually settled. Never invent a reason.
+```
+
+**Nothing new is trusted.** A bot reads the same confirmed-only memory as every other agent,
+writes decisions only as candidates, and cannot see a private group. `http_fetch` refuses
+anything that is not https and anything resolving to a loopback, private or link-local
+address — including `169.254.169.254` — and can be narrowed to named hosts with
+`BOT_HTTP_ALLOWLIST`.
+
+### Each bot gets a computer
+
+With `E2B_API_KEY` set, a run can open its own [E2B](https://e2b.dev) sandbox — a real Debian
+box with a shell, a filesystem, python3 and node — and the bot gets `shell`, `read_file`,
+`write_file` and `list_files`. The box is isolated from this app and its database, costs
+nothing until a tool actually needs it, and is killed when the run ends.
+
+It is created on **first use, after approval**, not at the start of a run: a machine nobody
+agreed to spin up never gets spun up. And because a run paused for approval is resumed by a
+*later request*, the sandbox id is written to the run row and reconnected to — otherwise the
+approved command would land in a fresh machine that had never seen the work leading up to it.
+
+```
+write_file /home/user/fib.py  ⏸ approve  →  box created  →  file written
+python3 /home/user/fib.py     ⏸ approve  →  same box     →  stdout "144"  →  answer
+```
+
+**Still not built:** no GUI, no browser session, and no persistence between runs — each run
+starts on a clean box. A run is also bounded by one request, so `max_steps` tops out at 16.
+
+### When a provider runs dry
+
+Kira's free tier stops serving. Set `CODECRAFT_KEY` and a request Kira refuses is retried on
+a second OpenAI-compatible router instead of failing:
+
+```
+turn ──► Kira ──✗ "reserved for Pro members" ──► CodeCraft · deepseek-v4-flash-0731 ──► reply
+```
+
+Only an *exhaustion*-shaped failure moves on — no credit, rate limited, 5xx. A rejected key or
+a bad model id is raised, because routing around a configuration mistake hides it.
+
+For chat the decision has to be made before a single byte reaches the browser, so each
+provider is asked for its first chunk and only one that produces a token owns the response.
+The trace records whoever actually served the turn, and a bot run gets a step saying it
+switched — the swap is in the record, not just a server log.
+
+The fallback only ever rescues **this deployment's own key**. A visitor whose own key runs out
+is not silently switched onto the owner's credit, and a caller who named their own endpoint is
+never rerouted to a service they did not choose.
+
 ## Context API for agents outside the room
 
 Wecord's principle is kept: agents **pull** context when they need it; nothing is pushed.
@@ -128,9 +265,10 @@ cp .env.example .env.local   # two Supabase values
 npm run dev
 ```
 
-Apply the three migrations in `supabase/migrations/` in order (`supabase db push`, or paste
+Apply the five migrations in `supabase/migrations/` in order (`supabase db push`, or paste
 them into the SQL editor). Tables are prefixed `gather_` so they can share a project with
-other apps.
+other apps. `0004_bots.sql` adds bots and `0005_bot_sandbox.sql` their computers; a room whose database
+predates them still opens, and the Bots panel says which migration is missing.
 
 Demo chat can use a server-side **Kira** key (`DEMO_KIRA_KEY`). Otherwise Agentory is
 bring-your-own-key: each user adds a Kira key or any OpenAI-compatible endpoint in the app.
@@ -139,7 +277,7 @@ the provider, and never stored or logged.
 
 | Script | What it does |
 |---|---|
-| `npm test` | Vitest unit tests: retrieval, as-of, branches, extraction parsing, prompt assembly |
+| `npm test` | Vitest unit tests: retrieval, as-of, branches, extraction parsing, prompt assembly, bot routines, portable bots, tool guards, provider failover |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint (React Compiler rules on) |
 | `npm run build` | Production build |
@@ -157,6 +295,10 @@ This is a demo, not a secured product, and it says so:
 - **Private groups are hidden in the interface, not by the database.** The UI says this too.
 - The demo reset function refuses to run on any room other than the demo.
 - BYOK keys are never written to the database, a log line or a trace.
+- **A bot's webhook token is shown in the interface**, because there are no accounts to hang
+  it off. Anyone with the room's URL can read it, rotate it, and spend model credit as that
+  bot. `/api/bots/cron` is the one route that refuses to work without a secret, because a
+  scheduler is the only caller that can fire runs on its own.
 
 ## Known limits
 
@@ -168,6 +310,12 @@ This is a demo, not a secured product, and it says so:
   Use a private window for a second user.
 - The room canvas pauses while its tab is hidden (browsers throttle animation frames).
 - Pooled API keys, the original stretch goal, are not built.
+- **A bot's computer has no GUI and no memory between runs.** Each run gets a clean sandbox;
+  nothing carries over. A run is also bounded by one request, so a long one can outlive its
+  serverless invocation, in which case the sweep closes it out as an error rather than
+  leaving it hanging — and its sandbox expires on its own timeout.
+- The floor holds six bot characters. A seventh bot still works, and reception says how many
+  are off the floor, but it has no character in the room.
 
 ## Licences
 

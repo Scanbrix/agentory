@@ -32,7 +32,7 @@ export interface ResolvedKey {
   baseUrl: string;
   apiKey: string;
   model: string;
-  /** Human label for the UI — e.g. "Kira · kira-3.5-flash". */
+  /** Human label for the UI — e.g. "Kira · kira-mini-1.0". */
   label: string;
   providerLabel: string;
   /** True when the server will fill the key — the browser never saw it. */
@@ -53,11 +53,11 @@ export const KIRA_BASE = "https://kiraai.vn/api/v1";
 
 /** A short curated list; the field stays free-text so any model id works. */
 export const SUGGESTED_MODELS = [
+  "kira-mini-1.0",
   "kira-3.5-flash",
   "kira-3.5-pro",
   "kira-2.5-pro",
   "kira-2.5-flash",
-  "kira-mini-1.0",
 ];
 
 type Stored = Partial<ByokConfig> & {

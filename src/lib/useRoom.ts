@@ -173,7 +173,7 @@ export function useRoom(slug: string): RoomApi {
         const failed = [n, g, t, m, d, e, v, tr].find((x) => x.error);
         if (failed?.error) throw failed.error;
 
-        let nextGroups = (g.data ?? []) as AgentGroup[];
+        const nextGroups = (g.data ?? []) as AgentGroup[];
         let nextThreads = (t.data ?? []) as Thread[];
         let nextMessages = (m.data ?? []) as Message[];
 

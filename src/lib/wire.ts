@@ -45,3 +45,27 @@ export interface ExtractRequest {
   sourceLabel: string;
   existing: { ref: string; title: string }[];
 }
+
+/** Start a bot run. The key travels the same way a chat turn's does. */
+export interface BotRunRequest {
+  botId: string;
+  task: string;
+  actor: string;
+  key?: ByokWireKey | null;
+}
+
+/** Decide on the guarded call a run stopped at, then let it carry on. */
+export interface BotApproveRequest {
+  runId: string;
+  stepId: string;
+  approve: boolean;
+  by: string;
+  key?: ByokWireKey | null;
+}
+
+export interface BotRunResponse {
+  runId: string;
+  status: string;
+  output: string | null;
+  error: string | null;
+}

@@ -192,9 +192,13 @@ export function Modal({
     return () => window.removeEventListener("keydown", esc);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
+  // Portalled to the body because a modal can be opened from inside a docked
+  // panel, and those panels animate with a transform — which would otherwise
+  // become the containing block for `position: fixed` and pin the dialog
+  // inside the panel instead of over the room.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
       <div
         className="absolute inset-0 a-fade"
@@ -227,7 +231,8 @@ export function Modal({
           </footer>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

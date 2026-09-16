@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import type { AgentGroup, Message, Peer, Thread } from "@/lib/types";
+import type { Bot } from "@/lib/bots/types";
 import type { Trace, TraceRetrieval } from "@/lib/traces";
 import type { Identity } from "@/lib/identity";
 import { tone } from "@/lib/palette";
@@ -23,6 +24,7 @@ import {
   WALL,
   WALL_H,
   ZONES,
+  assignBotSpots,
   assignSlots,
   clampToFloor,
   inCircle,
@@ -53,16 +55,26 @@ import {
   drawSlip,
   drawWallFeatures,
   drawWalls,
+  drawBot,
   setCanvasFonts,
 } from "@/lib/hq/draw";
 
-export type NearTarget = { kind: "group"; group: AgentGroup } | { kind: "zone"; zone: ZoneId } | null;
+export type NearTarget =
+  | { kind: "group"; group: AgentGroup }
+  | { kind: "zone"; zone: ZoneId }
+  | { kind: "bot"; bot: Bot }
+  | null;
 
 export interface HQProps {
   me: Identity;
   peersRef: React.RefObject<Peer[]>;
   peers: Peer[];
   groups: AgentGroup[];
+  /** Bots stand on the floor: creating one puts a character in the room. */
+  bots: Bot[];
+  /** Bot ids with a run in flight, and ones stopped waiting on a person. */
+  botsBusy: Set<string>;
+  botsWaiting: Set<string>;
   roomName: string;
   tagline: string;
   inForce: number;
@@ -82,6 +94,7 @@ export interface HQProps {
   leftInset: number;
   onMove: (x: number, y: number) => void;
   onOpenGroup: (g: AgentGroup) => void;
+  onOpenBot: (botId: string) => void;
   onOpenPeer: (p: Peer) => void;
   onOpenZone: (z: ZoneId) => void;
   onNear: (t: NearTarget) => void;
@@ -179,6 +192,7 @@ function tipFor(id: string | null, groups: AgentGroup[]): string | null {
   }
   if (id.startsWith("zone:")) return TIP[id.slice(5)] ?? null;
   if (id.startsWith("peer:")) return "Teammate — click to see the thread they are in.";
+  if (id.startsWith("bot:")) return "Bot — click to give it a task or read its last run.";
   return null;
 }
 
@@ -187,6 +201,9 @@ export default function HQ(props: HQProps) {
     me,
     peers,
     groups,
+    bots,
+    botsBusy,
+    botsWaiting,
     traces,
     messages: _messages,
     threads,
@@ -194,6 +211,7 @@ export default function HQ(props: HQProps) {
     rightInset,
     leftInset,
     onOpenGroup,
+    onOpenBot,
     onOpenPeer,
     onOpenZone,
   } = props;
@@ -212,6 +230,9 @@ export default function HQ(props: HQProps) {
   const slips = useRef<Slip[]>([]);
   const tags = useRef<Tag[]>([]);
   const seenTraces = useRef<Set<string> | null>(null);
+  const seenBots = useRef<Set<string> | null>(null);
+  /** When each bot appeared, so it can rise into the room rather than blink in. */
+  const arrivals = useRef(new Map<string, number>());
   const lastSent = useRef(0);
   const reducedMotion = useRef(false);
   const anchorEls = useRef(new Map<string, HTMLDivElement>());
@@ -231,6 +252,26 @@ export default function HQ(props: HQProps) {
   }, [leftInset, rightInset]);
 
   const placed = useMemo(() => assignSlots(groups), [groups]);
+  const placedBots = useMemo(() => assignBotSpots(bots), [bots]);
+
+  /* ── A new bot walks in ─────────────────────────────────────────────── */
+  useEffect(() => {
+    // First pass is the room loading, not six bots arriving at once.
+    if (seenBots.current === null) {
+      seenBots.current = new Set(bots.map((b) => b.id));
+      return;
+    }
+    const now = performance.now();
+    for (const { bot, spot } of placedBots) {
+      if (seenBots.current.has(bot.id)) continue;
+      seenBots.current.add(bot.id);
+      arrivals.current.set(bot.id, now);
+      tags.current.push({ text: `${bot.name} joined`, x: spot.x, y: spot.y, z: 1.6, start: now, dur: 2800, tone: "accent" });
+    }
+    // A deleted bot should be able to arrive again if it is recreated.
+    const alive = new Set(bots.map((b) => b.id));
+    for (const id of seenBots.current) if (!alive.has(id)) seenBots.current.delete(id);
+  }, [bots, placedBots]);
 
   /* ── Who is answering, and what they last said ─────────────────────── */
   const answering = useMemo(() => {
@@ -369,6 +410,8 @@ export default function HQ(props: HQProps) {
     if (id.startsWith("group:")) {
       const g = p.groups.find((x) => x.id === id.slice(6));
       if (g) p.onOpenGroup(g);
+    } else if (id.startsWith("bot:")) {
+      p.onOpenBot(id.slice(4));
     } else if (id.startsWith("zone:")) {
       p.onOpenZone(id.slice(5) as ZoneId);
     } else if (id.startsWith("peer:")) {
@@ -398,6 +441,9 @@ export default function HQ(props: HQProps) {
 
     if (within(boxBounds({ x: SIGN.x - 0.1, y: SIGN.y - 0.25, z: SIGN.lift, w: SIGN.w + 0.2, d: 0.55, h: SIGN.h }))) return "zone:sign";
     if (within(boxBounds({ x: KIOSK.x - 0.06, y: KIOSK.y, w: 0.92, d: 0.62, h: 1.9 }))) return "zone:inspector";
+    for (const { bot, spot } of assignBotSpots(live.current.bots)) {
+      if (within(boxBounds({ x: spot.x - 0.3, y: spot.y - 0.2, w: 0.6, d: 0.4, h: 1.35 }))) return `bot:${bot.id}`;
+    }
     if (within(boxBounds({ ...RECEPTION, h: 1.2 }))) return "zone:reception";
     const rd = LIBRARY.reviewDesk;
     if (within(boxBounds({ x: rd.x, y: rd.y, z: PLATFORM.h, w: rd.w, d: rd.d, h: 1.15 }))) return "zone:review";
@@ -543,6 +589,10 @@ export default function HQ(props: HQProps) {
         const d = Math.hypot(slot.table.x - s.x, slot.table.y - s.y);
         if (d < slot.rug.r + 0.35 && (!best || d < best.d)) best = { id: `group:${group.id}`, d };
       }
+      for (const { bot, spot } of assignBotSpots(live.current.bots)) {
+        const d = Math.hypot(spot.x - s.x, spot.y - s.y);
+        if (d < 1.5 && (!best || d < best.d)) best = { id: `bot:${bot.id}`, d };
+      }
       for (const z of Object.values(ZONES)) {
         const d = Math.hypot(z.spot.x - s.x, z.spot.y - s.y);
         if (d < 2.05 && (!best || d < best.d)) best = { id: `zone:${z.id}`, d };
@@ -555,6 +605,9 @@ export default function HQ(props: HQProps) {
         else if (nearId.startsWith("group:")) {
           const g = p.groups.find((x) => x.id === nearId.slice(6));
           p.onNear(g ? { kind: "group", group: g } : null);
+        } else if (nearId.startsWith("bot:")) {
+          const bot = live.current.bots.find((b) => b.id === nearId.slice(4));
+          p.onNear(bot ? { kind: "bot", bot } : null);
         } else p.onNear({ kind: "zone", zone: nearId.slice(5) as ZoneId });
       }
 
@@ -670,6 +723,25 @@ export default function HQ(props: HQProps) {
             key: seat.laptop.x + seat.laptop.y,
             draw: () => drawLaptop(c, seat.laptop.x, seat.laptop.y, TABLE_H, busy, t),
           });
+        });
+      }
+
+      for (const { bot, spot } of assignBotSpots(p.bots)) {
+        const arrivedAt = arrivals.current.get(bot.id);
+        // A newly created bot rises into place over half a second.
+        const age = arrivedAt === undefined ? 1 : Math.min(1, (t - arrivedAt) / 520);
+        const ease = age < 1 ? 1 - Math.pow(1 - age, 3) : 1;
+        if (age >= 1) arrivals.current.delete(bot.id);
+        const busy = p.botsBusy.has(bot.id) || p.botsWaiting.has(bot.id);
+        const jacket = bot.enabled ? tone(bot.accent).base : "#9a9186";
+        items.push({
+          key: spot.x + spot.y,
+          draw: () => {
+            c.save();
+            c.globalAlpha = ease;
+            drawBot(c, spot.x, spot.y - (1 - ease) * 0.5, { name: bot.id, jacket }, t, busy);
+            c.restore();
+          },
         });
       }
 
@@ -837,7 +909,43 @@ export default function HQ(props: HQProps) {
     });
   }
 
+  for (const { bot, spot } of placedBots) {
+    const busy = botsBusy.has(bot.id);
+    const waiting = botsWaiting.has(bot.id);
+    overlay.push({
+      key: `b:${bot.id}`,
+      x: spot.x,
+      y: spot.y,
+      z: 1.62,
+      ax: -50,
+      ay: -100,
+      node: (
+        <button
+          className="hq-chip"
+          onClick={() => onOpenBot(bot.id)}
+          data-tip={bot.blurb || `${bot.tools.length} tools · ${bot.autonomy === "ask" ? "asks first" : "unattended"}`}
+        >
+          <span
+            className="dot"
+            style={{
+              background: waiting ? "#f0c278" : busy ? "#f0c278" : bot.enabled ? "#7fbf8a" : "#9a9186",
+              animation: busy || waiting ? "breathe 0.9s ease-in-out infinite" : undefined,
+            }}
+          />
+          <span aria-hidden>{bot.avatar}</span>
+          {bot.name}
+          {waiting ? (
+            <span style={{ opacity: 0.75, letterSpacing: ".06em" }}>· needs you</span>
+          ) : busy ? (
+            <span style={{ opacity: 0.7, letterSpacing: ".06em" }}>· running</span>
+          ) : null}
+        </button>
+      ),
+    });
+  }
+
   const overflow = groups.length - placed.length;
+  const botOverflow = bots.length - placedBots.length;
   const z = ZONES;
   overlay.push({
     key: "z:library",
@@ -917,6 +1025,7 @@ export default function HQ(props: HQProps) {
         <div className="hq-title sign">Reception</div>
         <div className="hq-sub">
           {overflow > 0 ? `${overflow} more group${overflow === 1 ? "" : "s"} · ` : ""}
+          {botOverflow > 0 ? `${botOverflow} bot${botOverflow === 1 ? "" : "s"} off the floor · ` : ""}
           <span style={{ color: "var(--violet)" }}>add an agent group</span>
         </div>
       </button>

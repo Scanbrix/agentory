@@ -10,22 +10,30 @@ import Inspector from "./Inspector";
 import ChatPanel from "./ChatPanel";
 import PeerCard from "./PeerCard";
 import ByokModal from "./ByokModal";
+import BotsPanel from "./BotsPanel";
 import GroupModal, { type GroupDraft } from "./GroupModal";
 import ActivityFeed, { type FeedAction } from "./ActivityFeed";
 import HowItWorks from "./HowItWorks";
 import { Logo } from "./Logo";
 import { CopyButton, Icon, TipLayer } from "./ui";
 import { useRoom } from "@/lib/useRoom";
+import { useBots } from "@/lib/useBots";
 import { usePresence } from "@/lib/usePresence";
 import { loadIdentity, saveIdentity, initials, type Identity } from "@/lib/identity";
 import { EMPTY_BYOK, loadByok, resolveKey, saveByok, type ByokConfig } from "@/lib/byok";
 import { tone } from "@/lib/palette";
+import { LOCKED_KIRA_LABEL } from "@/lib/model";
 import { supabaseConfigured } from "@/lib/supabase";
+import { HTTP_ENABLED, SANDBOX_ENABLED } from "@/lib/bots/catalog";
 import { DEMO_DISCLAIMER } from "@/lib/demo";
 import type { ZoneId } from "@/lib/hq/layout";
 import type { AgentGroup, Peer } from "@/lib/types";
 
-type Dock = { kind: "group"; id: string } | { kind: "peer"; id: string } | null;
+type Dock =
+  | { kind: "group"; id: string }
+  | { kind: "peer"; id: string }
+  | { kind: "bots"; botId: string | null }
+  | null;
 
 const ZONE_NAME: Record<ZoneId, string> = {
   library: "the decision library",
@@ -65,6 +73,16 @@ export default function RoomShell({ slug }: { slug: string }) {
   }, []);
 
   const api = useRoom(slug);
+  const bots = useBots(api.room?.id ?? null);
+
+  // What each bot character in the room is doing right now.
+  const botsBusy = useMemo(
+    () => new Set(bots.runs.filter((r) => r.status === "running").map((r) => r.bot_id)),
+    [bots.runs],
+  );
+  const botsWaiting = useMemo(() => new Set(bots.pending.map((p) => p.bot.id)), [bots.pending]);
+
+  const openBot = useCallback((botId: string) => setDock({ kind: "bots", botId }), []);
 
   // Private groups are hidden from everyone but their owner, in the interface only.
   const visibleGroups = useMemo(
@@ -198,7 +216,13 @@ export default function RoomShell({ slug }: { slug: string }) {
   const resolved = resolveKey(byok);
   const openedDecision = decisionRef ? api.decisions.find((d) => d.ref === decisionRef) ?? null : null;
   const nearLabel =
-    near?.kind === "group" ? near.group.name : near?.kind === "zone" ? ZONE_NAME[near.zone] : null;
+    near?.kind === "group"
+      ? near.group.name
+      : near?.kind === "bot"
+        ? `${near.bot.avatar} ${near.bot.name}`
+        : near?.kind === "zone"
+          ? ZONE_NAME[near.zone]
+          : null;
 
   return (
     <div className="relative h-dvh w-full overflow-hidden" style={{ background: "var(--bg)" }}>
@@ -209,6 +233,9 @@ export default function RoomShell({ slug }: { slug: string }) {
           peersRef={peersRef}
           peers={peers}
           groups={visibleGroups}
+          bots={bots.bots}
+          botsBusy={botsBusy}
+          botsWaiting={botsWaiting}
           roomName={api.room?.name ?? slug}
           tagline={api.isDemo ? "shared memory · everyone in the room" : "shared company memory"}
           inForce={memoryStats.inForce}
@@ -226,6 +253,7 @@ export default function RoomShell({ slug }: { slug: string }) {
           rightInset={dock ? 444 : 0}
           onMove={move}
           onOpenGroup={openGroup}
+          onOpenBot={openBot}
           onOpenPeer={openPeer}
           onOpenZone={openZone}
           onNear={setNear}
@@ -325,11 +353,28 @@ export default function RoomShell({ slug }: { slug: string }) {
             <span className="hidden lg:inline">Inspector</span>
             {api.traces.some((t) => t.status === "running") && <span className="dot" style={{ background: "var(--amber)" }} />}
           </button>
+          <button
+            className="btn btn-sm"
+            onClick={() => setDock((d) => (d?.kind === "bots" ? null : { kind: "bots", botId: null }))}
+            aria-pressed={dock?.kind === "bots"}
+            data-tip="Bots take a task rather than a conversation: they use tools and stop for you on anything guarded."
+            style={dock?.kind === "bots" ? { borderColor: "rgba(var(--accent-rgb),.4)", color: "var(--violet)" } : undefined}
+          >
+            <Icon.Play size={12} />
+            <span className="hidden lg:inline">Bots</span>
+            {bots.pending.length > 0 ? (
+              <span className="mono rounded px-1" style={{ fontSize: 10, background: "rgba(var(--amber-rgb),.16)", color: "var(--amber)" }}>
+                {bots.pending.length}
+              </span>
+            ) : (
+              bots.runs.some((r) => r.status === "running") && <span className="dot" style={{ background: "var(--amber)" }} />
+            )}
+          </button>
           <CopyButton label="Invite" />
           <button
             className="btn btn-sm"
             onClick={() => setByokOpen(true)}
-            data-tip={resolved ? (resolved.demo ? "Kira 3.5 Flash — locked for this demo." : `Using ${resolved.providerLabel}.`) : "Add a key to chat. Dry runs work without one."}
+            data-tip={resolved ? (resolved.demo ? `${LOCKED_KIRA_LABEL} — locked for this demo.` : `Using ${resolved.providerLabel}.`) : "Add a key to chat. Dry runs work without one."}
             style={resolved && !resolved.demo ? undefined : resolved?.demo ? undefined : { color: "var(--amber)", borderColor: "rgba(var(--amber-rgb),.4)", background: "rgba(var(--amber-rgb),.08)" }}
           >
             <Icon.Key size={12.5} />
@@ -378,7 +423,20 @@ export default function RoomShell({ slug }: { slug: string }) {
       {/* Right: the group you walked into, or the teammate you clicked. */}
       {dock && (
         <aside className="panel a-slide absolute bottom-3 right-3 top-[70px] z-20 flex w-[430px] flex-col overflow-hidden rounded-2xl">
-          {focusedGroup ? (
+          {dock.kind === "bots" ? (
+            <BotsPanel
+              key={dock.botId ?? "roster"}
+              api={bots}
+              groups={visibleGroups}
+              me={me}
+              wireKey={resolved ? { baseUrl: resolved.baseUrl, apiKey: resolved.apiKey, model: resolved.model } : null}
+              httpEnabled={HTTP_ENABLED()}
+              sandboxEnabled={SANDBOX_ENABLED()}
+              initialBotId={dock.botId}
+              onClose={() => setDock(null)}
+              onOpenByok={() => setByokOpen(true)}
+            />
+          ) : focusedGroup ? (
             <ChatPanel
               group={focusedGroup}
               api={api}

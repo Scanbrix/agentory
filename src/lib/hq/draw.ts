@@ -578,6 +578,39 @@ export function drawAgent(c: CanvasRenderingContext2D, x: number, y: number, f: 
   head(c, x, y + 0.01, 1.04 + bob, seed, shade(f.jacket, 0.3), busy);
 }
 
+/**
+ * A bot, standing at its spot on the floor.
+ *
+ * Deliberately not the same silhouette as a person: a squarer body and an
+ * antenna, so at a glance you can tell who in the room is a colleague and who
+ * is something you switched on.
+ */
+export function drawBot(c: CanvasRenderingContext2D, x: number, y: number, f: Figure, t: number, busy: boolean) {
+  const seed = hashOf(f.name);
+  const idle = Math.sin(t / 1100 + seed) * 0.012;
+  const hum = busy ? Math.abs(Math.sin(t / 240)) * 0.03 : 0;
+  const lift = idle + hum;
+
+  drawShadow(c, x, y + 0.02, 0.34, 0.18);
+  // A plinth, so it reads as equipment standing on the floor rather than a person.
+  drawBox(c, { x: x - 0.26, y: y - 0.16, z: 0, w: 0.52, d: 0.32, h: 0.1 }, shade(f.jacket, -0.35));
+  drawBox(c, { x: x - 0.22, y: y - 0.14, z: 0.1 + lift, w: 0.44, d: 0.28, h: 0.62 }, f.jacket);
+  // Arms held close: it is waiting, not gesturing.
+  drawBox(c, { x: x - 0.3, y: y - 0.1, z: 0.26 + lift, w: 0.08, d: 0.2, h: 0.34 }, shade(f.jacket, -0.12));
+  drawBox(c, { x: x + 0.22, y: y - 0.1, z: 0.26 + lift, w: 0.08, d: 0.2, h: 0.34 }, shade(f.jacket, -0.12));
+  // Head: a squared-off casing with a visor.
+  drawBox(c, { x: x - 0.17, y: y - 0.13, z: 0.72 + lift, w: 0.34, d: 0.26, h: 0.3 }, shade(f.jacket, 0.22));
+  drawBox(c, { x: x - 0.13, y: y + 0.12, z: 0.8 + lift, w: 0.26, d: 0.03, h: 0.12 }, busy ? "#f0c278" : "#2b2926");
+  // Antenna, with a lamp that breathes while it is working.
+  drawBox(c, { x: x - 0.015, y: y - 0.02, z: 1.02 + lift, w: 0.03, d: 0.03, h: 0.16 }, "#2b2926");
+  const blink = busy ? 0.55 + 0.45 * Math.abs(Math.sin(t / 300)) : 0.5;
+  drawBox(
+    c,
+    { x: x - 0.045, y: y - 0.05, z: 1.18 + lift, w: 0.09, d: 0.09, h: 0.09 },
+    busy ? shade("#f0c278", blink - 0.5) : shade(f.jacket, 0.35),
+  );
+}
+
 /** A teammate standing or walking. */
 export function drawPerson(c: CanvasRenderingContext2D, x: number, y: number, f: Figure, t: number, moving: boolean, isSelf: boolean) {
   const seed = hashOf(f.name);

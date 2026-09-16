@@ -3,6 +3,7 @@
 import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./ui";
+import { LOCKED_KIRA_MODEL } from "@/lib/model";
 
 export default function HowItWorks({
   company,
@@ -70,7 +71,7 @@ export default function HowItWorks({
                 <span className="font-medium text-[#111]">Nothing third-party is connected.</span> No Gmail, Drive, Granola, Notion or Slack in this demo. Those connectors are the product we are building toward. Today you drop a file or paste notes.
               </li>
               <li>
-                <span className="font-medium text-[#111]">Chat uses a Kira AI key.</span> The model is locked to kira-3.5-flash — visitors cannot switch it from the demo tab.
+                <span className="font-medium text-[#111]">Chat uses a Kira AI key.</span> The model is locked to {LOCKED_KIRA_MODEL} — visitors cannot switch it from the demo tab.
               </li>
               <li>
                 <span className="font-medium text-[#111]">Decision extraction stays on this device.</span> Files are parsed here; candidates go to the review queue. Agents never see a candidate until a person confirms it.

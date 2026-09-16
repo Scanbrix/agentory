@@ -8,6 +8,7 @@ import { retrieveDecisions } from "@/lib/decisions/retrieval";
 import { retrieveRoomTalk } from "@/lib/roomTalk";
 import { serializeRetrieval, serializeSections, hostOfUrl } from "@/lib/traces";
 import { resolveKey, type ByokConfig } from "@/lib/byok";
+import { LOCKED_KIRA_LABEL } from "@/lib/model";
 import { ERR_SENTINEL, type ChatRequest } from "@/lib/wire";
 import { tone, glowAt } from "@/lib/palette";
 import { initials, type Identity } from "@/lib/identity";
@@ -704,7 +705,7 @@ export default function ChatPanel({
               }}
             />
             <div className="mt-1 flex items-center gap-1.5">
-              <span className="chip" data-tip="Chat uses Kira 3.5 Flash. The demo does not let you change it.">
+              <span className="chip" data-tip={`Chat uses ${LOCKED_KIRA_LABEL}. The demo does not let you change it.`}>
                 {resolved?.demo ? "Free model" : resolved?.providerLabel ?? "No key"}
               </span>
 
@@ -747,7 +748,7 @@ export default function ChatPanel({
 
           {resolved?.demo && (
             <p className="mt-1.5 text-[11px] leading-snug" style={{ color: "var(--text-faint)" }}>
-              Demo model is on (Kira 3.5 Flash, locked). Ask, post a note, or{" "}
+              Demo model is on ({LOCKED_KIRA_LABEL}, locked). Ask, post a note, or{" "}
               <button className="underline-offset-2 hover:underline" style={{ color: "var(--text)" }} onClick={onOpenExtract}>
                 extract a document
               </button>

@@ -36,6 +36,32 @@ export const TEAM_SLOTS: TeamSlot[] = [
   { table: { x: 10.25, y: 8.7, r: 0.8 }, rug: { x: 10.25, y: 8.7, r: 1.7 } },
 ];
 
+/**
+ * Where bots stand: two short ranks on the open floor in front of reception.
+ *
+ * Bots are not seated at a team table — they do not belong to one, and a bot
+ * bound to a group would otherwise have to displace one of its agents. Standing
+ * apart also reads correctly: they are here, they are not in the meeting.
+ */
+export const BOT_SPOTS: { x: number; y: number }[] = [
+  // Front rank first, so one bot on its own still lands centre-stage rather
+  // than at the far end of a row nobody is looking at.
+  { x: 10.4, y: 11.5 },
+  { x: 11.6, y: 11.5 },
+  { x: 12.8, y: 11.5 },
+  { x: 9.9, y: 10.6 },
+  { x: 11.1, y: 10.6 },
+  { x: 12.3, y: 10.6 },
+];
+
+/** Bots keep their spot: assigned in creation order, like team tables. */
+export function assignBotSpots<T extends { id: string; created_at: string }>(bots: T[]) {
+  return [...bots]
+    .sort((a, b) => +new Date(a.created_at) - +new Date(b.created_at))
+    .slice(0, BOT_SPOTS.length)
+    .map((bot, index) => ({ bot, spot: BOT_SPOTS[index]!, index }));
+}
+
 export const TABLE_H = 0.76;
 export const MAX_SEATS = 3;
 export const LAMP_Z = 2.45;
@@ -95,7 +121,7 @@ export const PLANTS: { x: number; y: number; s: number }[] = [
   { x: 15.55, y: 4.1, s: 1.05 },
   { x: 11.2, y: 7.9, s: 0.95 },
   { x: 6.3, y: 11.5, s: 0.9 },
-  { x: 11.9, y: 11.35, s: 1.1 },
+  { x: 15.35, y: 10.8, s: 1.1 },
 ];
 
 /** Groups keep their table: slots are assigned in creation order. */
