@@ -300,6 +300,7 @@ export default function ChatPanel({
     onOpenByok,
     setActiveThreadId,
     setTyping,
+    stream,
   ]);
 
   useEffect(() => {
@@ -772,10 +773,14 @@ export default function ChatPanel({
                 accept={ACCEPT}
                 onChange={(e) => {
                   if (e.target.files) {
-                    void ingestFiles(e.target.files).then(({ docs, warnings }) => {
-                      setFiles((prev) => [...prev, ...docs]);
-                      if (warnings[0]) setDryRunNote(warnings[0]);
-                    });
+                    const list = e.target.files;
+                    setParsing(true);
+                    void ingestFiles(list)
+                      .then(({ docs, warnings }) => {
+                        setFiles((prev) => [...prev, ...docs]);
+                        if (warnings[0]) setDryRunNote(warnings[0]);
+                      })
+                      .finally(() => setParsing(false));
                   }
                   e.target.value = "";
                 }}

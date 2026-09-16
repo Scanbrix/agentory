@@ -39,11 +39,10 @@ export default function BotsPanel({
   onOpenByok: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(initialBotId);
-  const [modal, setModal] = useState<{ open: boolean; editing: Bot | null }>({ open: false, editing: null });
-
-  useEffect(() => {
-    if (createNonce) setModal({ open: true, editing: null });
-  }, [createNonce]);
+  const [modal, setModal] = useState<{ open: boolean; editing: Bot | null }>(() => ({
+    open: Boolean(createNonce),
+    editing: null,
+  }));
 
   const selected = api.bots.find((b) => b.id === selectedId) ?? null;
 

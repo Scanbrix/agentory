@@ -385,7 +385,8 @@ export default function RoomShell({ slug }: { slug: string }) {
                 }}
                 onMemory={() => {
                   setDetailsOpen(false);
-                  memory.open ? setMemory((m) => ({ ...m, open: false })) : openMemory("decisions");
+                  if (memory.open) setMemory((m) => ({ ...m, open: false }));
+                  else openMemory("decisions");
                 }}
                 onExtract={() => {
                   setDetailsOpen(false);
@@ -473,7 +474,7 @@ export default function RoomShell({ slug }: { slug: string }) {
         >
           {dock.kind === "bots" ? (
             <BotsPanel
-              key={dock.botId ?? "roster"}
+              key={`${dock.botId ?? "roster"}-${botCreateNonce}`}
               api={bots}
               groups={visibleGroups}
               me={me}

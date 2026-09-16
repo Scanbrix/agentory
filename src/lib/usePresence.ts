@@ -125,6 +125,8 @@ export function usePresence(
       chanRef.current = null;
       sb.removeChannel(channel);
     };
+    // Look re-tracks below without tearing the socket down.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId, me.id, me.name, me.accent]);
 
   // Re-track when identity or the thread being read changes, so teammates see
